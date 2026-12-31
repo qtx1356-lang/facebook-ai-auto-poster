@@ -5,7 +5,7 @@ Prepare six original image posts per rolling day, exactly four hours apart, usin
 
 ## Discovery inputs
 Use a pluggable provider interface so no single search vendor is required:
-- Google Trends / Trends RSS where available: rising search interest and related queries.
+- Google Trends / Trends RSS across 12 markets (US, UK, India, Canada, Australia, Japan, Germany, France, Brazil, South Korea, Singapore, and South Africa): rising search interest and related queries. Merge matching topics across markets and prioritize cross-market momentum; a topic need not appear in every market to qualify.
 - Reddit public community feeds/API: discussion velocity and recurring questions, filtered to relevant communities.
 - Reputable news RSS feeds: fast-moving public events, with source and publication timestamp retained.
 - Optional creator/industry trend feeds configured by the Page owner.
@@ -39,7 +39,7 @@ The Worker now exposes an authenticated manual draft-generation endpoint, `POST 
 - excludes a conservative list of sensitive-event topics;
 - avoids topics already recorded in the previous 14 days;
 - asks Workers AI for a caption and an original image brief, with instructions not to invent factual claims;
-- generates an original image using FLUX.1 schnell, stores it in the private Supabase bucket, and writes media metadata to D1;
+- generates an original image using FLUX.1 schnell, stores it in the private Supabase bucket, and writes media metadata to D1;\n- labels discovered topics as `GLOBAL` and prompts captions for an international audience rather than assuming India-only readership;
 - creates a `draft` post at an available upcoming schedule slot.
 
 The dashboard has a manual control for generating one, two, three, or up to six drafts. Image and text inference may consume Workers AI allocation; the action is manual and does not run from the cron scheduler. Drafts remain drafts and are not published. Review captions and images before enabling any future automatic workflow.
