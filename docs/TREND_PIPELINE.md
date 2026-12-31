@@ -35,11 +35,12 @@ Track reach, impressions, reactions, comments, shares, link clicks (when availab
 
 ## Current implementation status
 The Worker now exposes an authenticated manual draft-generation endpoint, `POST /api/queue/generate`. It:
-- reads India Google Trends RSS and scores candidates using approximate traffic and recency;
+- reads Google Trends RSS across 12 markets and scores candidates using approximate traffic, recency, and the number of markets where each topic is trending;
 - excludes a conservative list of sensitive-event topics;
 - avoids topics already recorded in the previous 14 days;
 - asks Workers AI for a caption and an original image brief, with instructions not to invent factual claims;
-- generates an original image using FLUX.1 schnell, stores it in the private Supabase bucket, and writes media metadata to D1;\n- labels discovered topics as `GLOBAL` and prompts captions for an international audience rather than assuming India-only readership;
+- generates an original image using FLUX.1 schnell, stores it in the private Supabase bucket, and writes media metadata to D1;
+- labels discovered topics as `GLOBAL` and prompts captions for an international audience rather than assuming India-only readership;
 - creates a `draft` post at an available upcoming schedule slot.
 
 The dashboard has a manual control for generating one, two, three, or up to six drafts. Image and text inference may consume Workers AI allocation; the action is manual and does not run from the cron scheduler. Drafts remain drafts and are not published. Review captions and images before enabling any future automatic workflow.
