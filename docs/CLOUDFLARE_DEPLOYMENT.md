@@ -22,12 +22,9 @@ The connected Supabase project is `facebook-ai-auto-poster` (project ref `rymbuk
 
 After the Worker exists, add these Worker secrets in **Workers & Pages → facebook-ai-auto-poster → Settings → Variables and Secrets**:
 
-- `SUPABASE_URL`: the project URL.
 - `SUPABASE_SECRET_KEY`: a Supabase secret key. Keep it server-side only.
 
-Add this non-secret variable:
-
-- `SUPABASE_BUCKET`: `fb-auto-poster-media`.
+The non-secret `SUPABASE_URL` and `SUPABASE_BUCKET=fb-auto-poster-media` are already set in `wrangler.toml` and are applied by the deployment workflow.
 
 Also configure `ADMIN_PASSWORD` and `SESSION_SECRET` (at least 32 random characters), then configure the Meta app credentials and callback URL. Do not put any secret in GitHub source files, issue comments, or chat.
 
