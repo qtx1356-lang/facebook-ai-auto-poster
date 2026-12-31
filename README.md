@@ -14,7 +14,7 @@ Standalone cloud app for trend-informed AI images and publishing six image posts
 Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every minute, Meta OAuth/Page tokens, trend and Workers AI image generation.
 
 ## Implemented in the current scaffold
-- Password-protected dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
+- Passwordless email sign-in dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
 - `GET /api/health`, `GET /api/config`, `GET /api/posts`, `GET /api/schedule/preview`.
 - India Google Trends Trending Now RSS adapter at `GET /api/trends`.
 - Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh trends, excludes sensitive-event keywords, generates a caption and original image brief with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
@@ -30,7 +30,7 @@ The guarded Meta Page Photos publisher and admin draft-approval flow are impleme
 Install Wrangler, create the D1 database, apply migrations 0001–0003, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
 
 ## Admin access and Facebook Page connection
-- Configure `ADMIN_PASSWORD` and `SESSION_SECRET` as Worker secrets. The dashboard login issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
+- Configure `ADMIN_EMAIL`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` for the allowlisted passwordless email sign-in. Configure `SESSION_SECRET` (32+ characters) as a Worker secret. Successful sign-in issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
 - Apply migration `0002_auth_and_oauth.sql` before deploying this version.
 - Configure a Meta app with Facebook Login and set the exact OAuth redirect URI to `https://YOUR-WORKER-DOMAIN/auth/facebook/callback`.
 - Set `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, and `META_GRAPH_VERSION` as secrets/vars. Request only `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts`.
@@ -38,8 +38,8 @@ Install Wrangler, create the D1 database, apply migrations 0001–0003, create t
 - The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.
 - `POST /api/images/generate` invokes Workers AI FLUX.1 schnell and stores deduplicated JPEG assets in a private Supabase Storage bucket; the manual dashboard test uses an explicit button.
 
-### Required Worker secrets
-`ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`.
+### Required Worker secrets and variables
+`ADMIN_EMAIL`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SESSION_SECRET` are required for passwordless sign-in and session security. `META_APP_ID`, `META_APP_SECRET`, and `META_REDIRECT_URI` are required for Facebook Page OAuth. Keep all secret values server-side; only the app ID and redirect URI are non-secret configuration.
 
 ## Publishing recovery
 - The dashboard includes a Publishing recovery panel for failed posts.
@@ -54,9 +54,11 @@ Install Wrangler, create the D1 database, apply migrations 0001–0003, create t
 - Supabase Storage must be configured with a private bucket and Worker secrets before image storage can work.
 
 ## Infrastructure state (2026-12-31)
-- Cloudflare D1 database `facebook-ai-auto-poster` has been created in APAC and migrations 0001–0003 have been applied. The default settings row is verified: Asia/Kolkata, 06:00 anchor, 6 posts, 4-hour interval, region IN, automatic publishing OFF.
-- Media storage has been switched from Cloudflare R2 to Supabase Storage. The Supabase project, private bucket and Worker secrets still need to be configured.
-- The Worker has not been deployed. Production secrets still need to be set: `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, the exact `META_REDIRECT_URI`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`.
+- Cloudflare Worker `facebook-ai-auto-poster` is deployed and the passwordless email sign-in flow has been verified in production.
+- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC with migrations 0001–0003 applied. Verified defaults: Asia/Kolkata, 06:00 anchor, 6 posts/day, 4-hour interval, region IN, automatic publishing OFF.
+- The private Supabase Storage bucket is configured in the Worker as `fb-auto-poster-media`; verify live bucket connectivity from the dashboard before generating images.
+- Facebook Page OAuth is the next setup gate: create/configure a Meta developer app and set `META_APP_ID`, `META_APP_SECRET`, and the exact `META_REDIRECT_URI` shown in the dashboard. No Facebook Pages or posts are currently recorded in D1.
+- Automatic publishing remains OFF. Do not enable it until a real Page connection, test post, and publishing-recovery check have been completed.
 - GitHub Actions runs strict TypeScript validation and automated schedule tests on pushes and pull requests.
 
 ## Supabase Storage setup
