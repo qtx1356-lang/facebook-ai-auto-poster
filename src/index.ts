@@ -132,7 +132,7 @@ function storageObjectUrl(config:{base:string;key:string;bucket:string},path:str
 }
 async function uploadSupabaseObject(env:Env,path:string,bytes:Uint8Array,mimeType:string){
  const config=supabaseStorageConfig(env);if(!config)throw new Error("Configure SUPABASE_URL and SUPABASE_SECRET_KEY; create the private Storage bucket first");
- const response=await fetch(storageObjectUrl(config,path),{method:"POST",headers:{"apikey":config.key,"authorization":"Bearer "+config.key,"content-type":mimeType,"cache-control":"3600","x-upsert":"false"},body:bytes});
+ const response=await fetch(storageObjectUrl(config,path),{method:"POST",headers:{"apikey":config.key,"authorization":"Bearer "+config.key,"content-type":mimeType,"cache-control":"3600","x-upsert":"false"},body:bytes.slice().buffer as ArrayBuffer});
  if(!response.ok){const detail=await response.text().catch(()=>"");throw new Error("Supabase Storage upload failed ("+response.status+")"+(detail?" — "+detail.slice(0,240):""));}
 }
 async function downloadSupabaseObject(env:Env,path:string){
