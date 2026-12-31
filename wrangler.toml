@@ -1,0 +1,22 @@
+name = "facebook-ai-auto-poster"
+main = "src/index.ts"
+compatibility_date = "2026-12-31"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "facebook-ai-auto-poster"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "facebook-ai-auto-poster-media"
+
+[vars]
+APP_TIMEZONE = "Asia/Kolkata"
+POSTS_PER_DAY = "6"
+POST_INTERVAL_HOURS = "4"
+SCHEDULE_ANCHOR = "06:00"
