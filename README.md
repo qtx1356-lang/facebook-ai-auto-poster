@@ -16,12 +16,12 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 ## Implemented in the current scaffold
 - Password-protected dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
 - `GET /api/health`, `GET /api/config`, `GET /api/posts`, `GET /api/schedule/preview`.
-- India Google Trends Trending Now RSS adapter at `GET /api/trends`.
+- India Google Trends Trending Now RSS adapter at `GET /api/trends`.\n- Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh trends, excludes sensitive-event keywords, generates a caption and original image brief with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
 - Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
 - Trend-source research and compliance policy in `docs/TREND_PIPELINE.md`.
 
 ## Not production-ready yet
-Facebook Page publishing, topic scoring and queue generation, reconciliation for ambiguous network outcomes, integration tests, and final Cloudflare deployment remain to be completed. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
+Facebook Page publishing, automatic scheduled queue replenishment, reconciliation for ambiguous network outcomes, full integration tests, real Meta photo publishing and final Cloudflare deployment remain to be completed. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
 
 ## Local development
 Install Wrangler, create the D1 database, apply migrations 0001–0003, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
