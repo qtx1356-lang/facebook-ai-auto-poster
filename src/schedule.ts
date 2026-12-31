@@ -43,21 +43,17 @@ export function nextScheduleSlots(now: Date, timeZone: string, anchor: string, i
   localDateParts(now, timeZone);
   const [hour, minute] = anchor.split(":").map(Number);
   const today = localDateParts(now, timeZone);
-  const base = Date.UTC(today.year, today.month - 1, today.day);
-  const daysToScan = Math.ceil((count * intervalHours) / 24) + 2;
+  const anchorUtc = localDateTimeToUtc(today.year, today.month, today.day, hour, minute, timeZone);
+  const intervalMs = intervalHours * 3600000;
+  const firstIndex = anchorUtc.getTime() > now.getTime() ? 0 : 1;
   const candidates: string[] = [];
 
-  for (let day = -1; day <= daysToScan; day++) {
-    const date = new Date(base + day * 86400000);
-    const anchorUtc = localDateTimeToUtc(
-      date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(),
-      hour, minute, timeZone
-    );
-    for (let slot = 0; slot < count; slot++) {
-      const scheduled = new Date(anchorUtc.getTime() + slot * intervalHours * 3600000);
-      if (scheduled.getTime() > now.getTime()) candidates.push(scheduled.toISOString());
-    }
+  // Build one continuous sequence from today's anchor. Starting separate
+  // sequences for yesterday and today would duplicate early-morning slots.
+  for (let index = firstIndex; candidates.length < count; index++) {
+    const scheduled = new Date(anchorUtc.getTime() + index * intervalMs);
+    if (scheduled.getTime() > now.getTime()) candidates.push(scheduled.toISOString());
   }
 
-  return [...new Set(candidates)].sort().slice(0, count);
+  return candidates;
 }
