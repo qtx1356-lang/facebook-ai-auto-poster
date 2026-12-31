@@ -440,7 +440,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
 async function replenishAutoQueue(env:Env){
  const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();
  if(!settings||settings.auto_publish!==1)return;
- const lease=await env.DB.prepare("UPDATE auto_queue_state SET lease_until=datetime('now','+20 minutes') WHERE id=1 AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP)").run();
+ const lease=await env.DB.prepare("UPDATE auto_queue_state SET lease_until=datetime('now','+20 minutes') WHERE id=1 AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP) AND (retry_after IS NULL OR retry_after<=CURRENT_TIMESTAMP)").run();
  if(!lease.meta.changes)return;
  let created=0,errorText:string|null=null;
  try{
@@ -450,7 +450,7 @@ async function replenishAutoQueue(env:Env){
   if(!response.ok)throw new Error(result.error||result.message||("Queue generation returned "+response.status));
   created=Number(result.created)||0;
  }catch(error){errorText=(error instanceof Error?error.message:"Automatic queue generation failed").slice(0,700);}
- await env.DB.prepare("UPDATE auto_queue_state SET lease_until=NULL,last_run_at=CURRENT_TIMESTAMP,last_created=?,last_error=? WHERE id=1").bind(created,errorText).run();
+ await env.DB.prepare("UPDATE auto_queue_state SET lease_until=NULL,last_run_at=CURRENT_TIMESTAMP,last_created=?,last_error=?,retry_after=CASE WHEN ? IS NULL THEN NULL ELSE datetime('now','+15 minutes') END WHERE id=1").bind(created,errorText,errorText).run();
 }
 function isSensitiveTrend(topic:string){return /\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|war|hostage|child abuse)\b/i.test(topic);}
 function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
