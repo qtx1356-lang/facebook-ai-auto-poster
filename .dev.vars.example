@@ -1,9 +1,14 @@
-# Configure real values as Worker secrets; never commit secrets.
+# Copy to .dev.vars for local development. Never commit real values.
+ADMIN_PASSWORD=replace-with-a-long-random-dashboard-password
+SESSION_SECRET=replace-with-at-least-32-random-characters
 META_APP_ID=
 META_APP_SECRET=
-META_REDIRECT_URI=
-META_GRAPH_VERSION=vXX.X
-TREND_PROVIDER_API_KEY=
+META_REDIRECT_URI=https://YOUR-WORKER-DOMAIN/auth/facebook/callback
+META_GRAPH_VERSION=v27.0
+
+# Add these after selecting an image-generation provider.
 IMAGE_PROVIDER_API_KEY=
 IMAGE_PROVIDER_BASE_URL=
-SESSION_SECRET=
+
+# Optional licensed trend provider; Google Trends RSS works without a key.
+TREND_PROVIDER_API_KEY=
