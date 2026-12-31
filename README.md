@@ -16,8 +16,8 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 ## Implemented in the current scaffold
 - Passwordless email sign-in dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
 - `GET /api/health`, `GET /api/config`, `GET /api/posts`, `GET /api/schedule/preview`.
-- India Google Trends Trending Now RSS adapter at `GET /api/trends`.
-- Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh trends, excludes sensitive-event keywords, generates a caption and original image brief with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
+- Worldwide Google Trends Trending Now RSS aggregation across 12 markets (US, UK, India, Canada, Australia, Japan, Germany, France, Brazil, South Korea, Singapore, and South Africa) at `GET /api/trends`; topics are deduplicated and ranked higher when they trend in multiple markets.
+- Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh worldwide trends using freshness, traffic, and cross-market presence, excludes sensitive-event keywords, generates globally understandable captions and original image briefs with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
 - Draft approval at `POST /api/posts/approve` moves an upcoming draft to the queued state. The cron publisher uses the Meta Page Photos endpoint with multipart image upload only when the database `auto_publish` setting is explicitly enabled.
 - Manual publishing reconciliation: `GET /api/publish/events` exposes recent publishing events and failed posts. `POST /api/posts/reconcile` lets an admin mark a failed post as published only with a verified Meta post ID, or requeue an ambiguous outcome only after explicitly confirming the post is absent from the Page. Requeues use the next free schedule slot; ambiguous uploads are never retried blindly.
 - Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
@@ -55,7 +55,7 @@ Install Wrangler, create the D1 database, apply migrations 0001–0003, create t
 
 ## Infrastructure state (2026-12-31)
 - Cloudflare Worker `facebook-ai-auto-poster` is deployed and the passwordless email sign-in flow has been verified in production.
-- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC with migrations 0001–0003 applied. Verified defaults: Asia/Kolkata, 06:00 anchor, 6 posts/day, 4-hour interval, region IN, automatic publishing OFF.
+- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC with migrations 0001–0003 applied. Verified defaults: Asia/Kolkata, 06:00 anchor, 6 posts/day, 4-hour interval, region GLOBAL, automatic publishing OFF.
 - The private Supabase Storage bucket is configured in the Worker as `fb-auto-poster-media`; verify live bucket connectivity from the dashboard before generating images.
 - Facebook Page OAuth is the next setup gate: create/configure a Meta developer app and set `META_APP_ID`, `META_APP_SECRET`, and the exact `META_REDIRECT_URI` shown in the dashboard. No Facebook Pages or posts are currently recorded in D1.
 - Automatic publishing remains OFF. Do not enable it until a real Page connection, test post, and publishing-recovery check have been completed.

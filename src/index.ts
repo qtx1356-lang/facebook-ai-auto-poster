@@ -247,7 +247,36 @@ async function constantTimeEqual(a:string,b:string){const ah=await sha256(a),bh=
 async function encryptionKey(secret:string){const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(secret));return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
 async function encryptToken(value:string,secret:string){const iv=crypto.getRandomValues(new Uint8Array(12)),key=await encryptionKey(secret),cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(value));return "v1."+base64url(iv)+"."+base64url(new Uint8Array(cipher));}
 async function decryptToken(value:string,secret:string){const [version,ivText,dataText]=value.split(".");if(version!=="v1"||!ivText||!dataText)throw new Error("Unsupported encrypted token format");const decode=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));const key=await encryptionKey(secret),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(ivText)},key,decode(dataText));return new TextDecoder().decode(plain);}
-async function fetchGoogleTrends(){const response=await fetch("https://trends.google.com/trending/rss?geo=IN",{headers:{"user-agent":"FacebookAI auto-poster/0.1","accept":"application/rss+xml, application/xml, text/xml"}});if(!response.ok)throw new Error("Google Trends feed returned "+response.status);const xml=await response.text(),decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");const trends=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,20).map((m,i)=>{const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):""};return{id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),source:"Google Trends RSS"}}).filter(x=>x.topic);return{ok:true,region:"IN",fetched_at:new Date().toISOString(),trends};}
+async function fetchGoogleTrends(){
+ // Aggregate Trending Now signals across multiple major markets.
+ const regions=["US","GB","IN","CA","AU","JP","DE","FR","BR","KR","SG","ZA"];
+ const results=await Promise.allSettled(regions.map(async region=>{
+  const response=await fetch("https://trends.google.com/trending/rss?geo="+region,{headers:{"user-agent":"TrendSpark/1.0 (trend discovery)","accept":"application/rss+xml, application/xml, text/xml"}});
+  if(!response.ok)throw new Error(region+" Trends feed returned "+response.status);
+  const xml=await response.text();
+  const decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,30).map((m,i)=>{
+   const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):"";};
+   return{id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),region,source:"Google Trends RSS"};
+  }).filter(x=>x.topic);
+ }));
+ const merged=new Map<string,{id:number;topic:string;traffic:string;published_at:string;regions:string[];source:string}>();
+ let successfulRegions=0;
+ for(const result of results){
+  if(result.status!=="fulfilled")continue;
+  successfulRegions++;
+  for(const item of result.value){
+   const key=item.topic.toLocaleLowerCase().replace(/\s+/g," ").trim();
+   const existing=merged.get(key);
+   if(existing){if(!existing.regions.includes(item.region))existing.regions.push(item.region);if(Date.parse(item.published_at)>Date.parse(existing.published_at))existing.published_at=item.published_at;}
+   else merged.set(key,{id:merged.size+1,topic:item.topic,traffic:item.traffic,published_at:item.published_at,regions:[item.region],source:"Google Trends RSS"});
+  }
+ }
+ if(!successfulRegions)throw new Error("No worldwide Google Trends feeds were available");
+ const trends=[...merged.values()].map(item=>({...item,international_score:Math.round((item.regions.length*15+trendScore(item))*100)/100}))
+  .sort((a,b)=>b.international_score-a.international_score).slice(0,60);
+ return{ok:true,region:"GLOBAL",regions_checked:successfulRegions,regions_requested:regions.length,fetched_at:new Date().toISOString(),trends};
+}
 async function reconcilePost(request:Request,env:Env):Promise<Response>{
  const body=await request.json().catch(()=>({})) as {post_id?:string;action?:string;meta_post_id?:string;confirm_not_published?:boolean};
  if(!body.post_id||!body.action)return json({error:"post_id and action are required"},400);
@@ -385,11 +414,11 @@ async function generateDraftQueueUnsafe(request:Request,env:Env):Promise<Respons
  if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
  const feed=await fetchGoogleTrends(),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
- const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
+ const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:Number(x.international_score)||trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
  const created:any[]=[];
  for(let i=0;i<Math.min(available.length,candidates.length);i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
-  const prompt="You write safe, engaging Facebook captions and original image briefs. Return ONLY valid JSON with keys caption and image_prompt. Topic: "+trend.topic+". Region: India. Write a natural caption under 450 characters with a friendly hook and up to 3 relevant hashtags. Do not invent facts, statistics, quotes, breaking-news details or claims. If the trend is unclear, frame it as an open-ended question or general conversation. Image prompt: describe a distinct, original square illustration/photo concept related to the topic, without logos, text, celebrities, copyrighted characters or copied photos. Keep image_prompt under 500 characters.";
+  const prompt="You write safe, engaging Facebook captions and original image briefs for a worldwide Facebook audience. Return ONLY valid JSON with keys caption and image_prompt. Topic: "+trend.topic+". Region: Global / worldwide. The topic was identified across these markets where available: "+(trend.regions||[]).join(", ")+". Write a natural caption under 450 characters with a friendly hook and up to 3 relevant hashtags. Use internationally understandable context; do not assume the reader is in India. Do not invent facts, statistics, quotes, breaking-news details or claims. If the trend is unclear, frame it as an open-ended question or general conversation. Image prompt: describe a distinct, original square illustration/photo concept related to the topic, without logos, text, celebrities, copyrighted characters or copied photos. Keep image_prompt under 500 characters.";
   const generated=await env.AI.run("@cf/meta/llama-3.1-8b-instruct",{prompt,max_tokens:650,temperature:0.6});
   const raw=String(generated.response||"").trim().replace(/^\`\`\`(?:json)?/i,"").replace(/\`\`\`$/,"");
   const content=JSON.parse(raw) as {caption?:string;image_prompt?:string};
@@ -399,7 +428,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env):Promise<Respons
   const hash=image.hash,existingAsset=await env.DB.prepare("SELECT object_key FROM media_assets WHERE sha256=?").bind(hash).first<{object_key:string}>();
   const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".jpg";
   if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
-  await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"IN",trend.score).run();
+  await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"GLOBAL",trend.score).run();
   if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
   await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,'draft')").bind(postId,active.id,topicId,caption,key,hash,available[i]).run();
   created.push({id:postId,topic:trend.topic,scheduled_at:available[i],status:"draft"});
