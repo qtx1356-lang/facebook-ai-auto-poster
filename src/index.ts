@@ -1,5 +1,5 @@
 export interface Env {
- DB:D1Database; AI?:{run(model:string,input:{prompt:string;steps?:number}):Promise<{image?:string}>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
+ DB:D1Database; AI?:{run(model:string,input:{prompt:string;steps?:number;max_tokens?:number;temperature?:number}):Promise<{image?:string;response?:string}>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
  META_APP_ID?:string; META_APP_SECRET?:string; META_REDIRECT_URI?:string; META_GRAPH_VERSION?:string;
  TREND_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_BASE_URL?:string;
  SESSION_SECRET?:string; ADMIN_PASSWORD?:string;
@@ -49,7 +49,7 @@ export default {
   if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
   if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends().catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
   if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
-  if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
+  if(path==="/api/queue/generate"&&request.method==="POST")return generateDraftQueue(request,env);\n  if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
   if(path==="/api/images/generate"&&request.method==="POST")return generateImage(request,env);
   if(path==="/api/pages/select"&&request.method==="POST"){
    const body=await request.json() as {page_id?:string};if(!body.page_id)return json({error:"page_id is required"},400);
@@ -140,6 +140,57 @@ async function downloadSupabaseObject(env:Env,path:string){
  const response=await fetch(storageObjectUrl(config,path,true),{headers:{"apikey":config.key,"authorization":"Bearer "+config.key}});
  if(!response.ok)throw new Error("Supabase Storage download failed ("+response.status+")");
  return new Uint8Array(await response.arrayBuffer());
+}
+async function generateDraftQueue(request:Request,env:Env):Promise<Response>{
+ if(!env.AI)return json({error:"Workers AI is not configured"},503);
+ if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured"},503);
+ const active=await env.DB.prepare("SELECT id FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string}>();
+ if(!active)return json({error:"Connect a Facebook Page and select it before creating drafts"},409);
+ const body=await request.json().catch(()=>({})) as {count?:number};
+ const count=Math.max(1,Math.min(6,Math.floor(Number(body.count)||1)));
+ const settings=await env.DB.prepare("SELECT timezone,schedule_anchor,interval_hours,posts_per_day FROM settings WHERE id=1").first<{timezone:string;schedule_anchor:string;interval_hours:number;posts_per_day:number}>();
+ if(!settings)return json({error:"Schedule settings are missing"},503);
+ const slots=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
+ const existing=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE status IN ('draft','queued','publishing','published') AND scheduled_at>=? ORDER BY scheduled_at").bind(new Date().toISOString()).all<{scheduled_at:string}>();
+ const occupied=new Set(existing.results.map(x=>x.scheduled_at));
+ const available=slots.filter(x=>!occupied.has(x)).slice(0,count);
+ if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
+ const feed=await fetchGoogleTrends(),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
+ const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
+ const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())).map((x:any)=>({...x,score:trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
+ const created:any[]=[];
+ for(let i=0;i<Math.min(available.length,candidates.length);i++){
+  const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
+  const prompt="You write safe, engaging Facebook captions and original image briefs. Return ONLY valid JSON with keys caption and image_prompt. Topic: "+trend.topic+". Region: India. Write a natural caption under 450 characters with a friendly hook and up to 3 relevant hashtags. Do not invent facts, statistics, quotes, breaking-news details or claims. If the trend is unclear, frame it as an open-ended question or general conversation. Image prompt: describe a distinct, original square illustration/photo concept related to the topic, without logos, text, celebrities, copyrighted characters or copied photos. Keep image_prompt under 500 characters.";
+  const generated=await env.AI.run("@cf/meta/llama-3.1-8b-instruct",{prompt,max_tokens:650,temperature:0.6});
+  const raw=String(generated.response||"").trim().replace(/^\`\`\`(?:json)?/i,"").replace(/\`\`\`$/,"");
+  const content=JSON.parse(raw) as {caption?:string;image_prompt?:string};
+  const caption=String(content.caption||"").trim(),imagePrompt=String(content.image_prompt||"").trim();
+  if(!caption||caption.length>700||imagePrompt.length<20||imagePrompt.length>700)throw new Error("AI returned an invalid caption or image brief for "+trend.topic);
+  const image=await generateImageBytes(env,imagePrompt);
+  const hash=image.hash,key="generated/"+crypto.randomUUID()+".jpg";
+  await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
+  await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"IN",trend.score).run();
+  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
+  await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,'draft')").bind(postId,active.id,topicId,caption,key,hash,available[i]).run();
+  created.push({id:postId,topic:trend.topic,scheduled_at:available[i],status:"draft"});
+ }
+ return json({ok:true,created:created.length,posts:created,remaining_candidates:candidates.length-created.length},201);
+}
+function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
+ const traffic=Number(String(item.traffic||"").replace(/[^0-9]/g,""))||0;
+ const magnitude=traffic>0?Math.min(40,Math.log10(traffic+1)*8):5;
+ const age=item.published_at?Math.max(0,24-(Date.now()-new Date(item.published_at).getTime())/3600000):8;
+ const lengthPenalty=item.topic.length>90?8:0;
+ return Math.max(0,Math.round((magnitude+age-lengthPenalty)*100)/100);
+}
+async function generateImageBytes(env:Env,prompt:string){
+ const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
+ if(!generated.image)throw new Error("Image model returned no image payload");
+ const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+ if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
+ const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+ return{bytes,hash};
 }
 async function generateImage(request:Request,env:Env):Promise<Response>{
  if(!env.AI)return json({error:"Workers AI binding is not configured"},503);
