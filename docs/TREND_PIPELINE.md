@@ -1,0 +1,33 @@
+# Trend-to-post pipeline
+
+## Objective
+Prepare six original image posts per rolling day, exactly four hours apart, using current, region-aware public-interest signals. A trend score is a prioritization heuristic, not a prediction of virality.
+
+## Discovery inputs
+Use a pluggable provider interface so no single search vendor is required:
+- Google Trends / Trends RSS where available: rising search interest and related queries.
+- Reddit public community feeds/API: discussion velocity and recurring questions, filtered to relevant communities.
+- Reputable news RSS feeds: fast-moving public events, with source and publication timestamp retained.
+- Optional creator/industry trend feeds configured by the Page owner.
+
+Do not scrape behind logins, bypass rate limits, or use prohibited automation. Keep provider attribution and source URLs in the trend record.
+
+## Ranking and safety
+Score candidates using recency, growth/velocity, cross-source corroboration, audience relevance, and freshness relative to the Page's recent posts. Down-rank stale, duplicate, highly speculative, sensitive personal events, tragedy, misinformation, and topics that cannot be represented accurately. Require at least one credible source for factual claims. Avoid using a single social post as evidence.
+
+## Image and caption creation
+For each selected topic:
+1. Create a short creative brief that states the topic, factual context, intended audience, visual concept, and source URLs.
+2. Generate a new image from the brief; do not reproduce a copyrighted photograph, logo, celebrity likeness, or another creator's distinctive composition.
+3. Generate a concise caption with a natural hook, accurate context, and a small number of relevant hashtags. No fabricated quotes, statistics, or claims.
+4. Run duplicate checks against recent captions, image hashes, and semantic topic history.
+5. Save as a draft until the Page owner enables automatic publishing.
+
+## Publishing cadence
+The schedule anchor is configurable in Asia/Kolkata by default. Six daily slots are spaced four hours apart, wrapping across midnight. Example for 06:00 anchor: 06:00, 10:00, 14:00, 18:00, 22:00, 02:00. Store schedule instants in UTC and display them in the configured timezone. Do not create a second daily batch at midnight; the six-slot cycle is continuous.
+
+## Reliability
+Claim a due post atomically before sending it to Meta. Persist Meta's returned post ID before marking success. Use bounded exponential retry for transient failures; do not retry permission, policy, or invalid-media errors indefinitely. Log provider, request correlation ID, response code, and a redacted error. Never log access tokens.
+
+## Metrics
+Track reach, impressions, reactions, comments, shares, link clicks (when available), and post age. Use the Page's own results to learn which topics and visual formats resonate; do not promise viral reach.
