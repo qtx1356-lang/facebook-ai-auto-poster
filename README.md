@@ -16,7 +16,8 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 ## Implemented in the current scaffold
 - Password-protected dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
 - `GET /api/health`, `GET /api/config`, `GET /api/posts`, `GET /api/schedule/preview`.
-- India Google Trends Trending Now RSS adapter at `GET /api/trends`.\n- Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh trends, excludes sensitive-event keywords, generates a caption and original image brief with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
+- India Google Trends Trending Now RSS adapter at `GET /api/trends`.
+- Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh trends, excludes sensitive-event keywords, generates a caption and original image brief with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
 - Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
 - Trend-source research and compliance policy in `docs/TREND_PIPELINE.md`.
 
