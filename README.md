@@ -14,8 +14,8 @@ Standalone cloud app for trend-informed AI images and publishing six image posts
 Cloudflare Worker + D1 + R2, Cron Trigger every minute, Meta OAuth/Page tokens, trend and image-generation providers.
 
 ## Implemented in the current scaffold
-- Read-only dashboard at `/` showing API, schedule, mode and recent post state.
-- `GET /api/health`, `GET /api/config`, `GET /api/posts`.
+- Password-protected dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
+- `GET /api/health`, `GET /api/config`, `GET /api/posts`, `GET /api/schedule/preview`.
 - India Google Trends Trending Now RSS adapter at `GET /api/trends`.
 - Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
 - Trend-source research and compliance policy in `docs/TREND_SOURCE_RESEARCH.md`.
@@ -32,7 +32,7 @@ Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, con
 - Configure a Meta app with Facebook Login and set the exact OAuth redirect URI to `https://YOUR-WORKER-DOMAIN/auth/facebook/callback`.
 - Set `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, and `META_GRAPH_VERSION` as secrets/vars. Request only `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts`.
 - OAuth state is single-use, expires after ten minutes, and is bound to the signed-in admin session. Page access tokens are encrypted with AES-GCM using `SESSION_SECRET`; the D1 database stores ciphertext only.
-- The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.
+- The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.\n- `POST /api/images/generate` invokes Workers AI FLUX.1 schnell and stores deduplicated JPEG assets in R2; the manual dashboard test uses an explicit button.
 
 ### Required Worker secrets
 `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`.
