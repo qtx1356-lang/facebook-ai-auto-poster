@@ -44,8 +44,8 @@ async function fetchGoogleTrends(_timezone:string){
  if(!response.ok) throw new Error("Google Trends feed returned "+response.status);
  const xml=await response.text();
  const decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");
- const trends=[...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/gi)].slice(0,20).map((m,i)=>{
-  const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\\[CDATA\\[|\\]\\]>/g,"").trim()):"";};
+ const trends=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,20).map((m,i)=>{
+  const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\s\S]*?)<\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):"";};
   return {id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),source:"Google Trends RSS"};
  }).filter(x=>x.topic);
  return {ok:true,region:"IN",fetched_at:new Date().toISOString(),trends};
