@@ -442,21 +442,27 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  for(let i=0;i<Math.min(available.length,candidates.length);i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
   const prompt="Create one Facebook caption and one original image brief for an international audience. Topic: "+trend.topic+". Markets: "+(trend.regions||[]).join(", ")+". Do not assume what the topic is or make factual claims; use a neutral question if unclear. Caption under 220 characters and at most two relevant hashtags. Image prompt: a concrete original square illustration under 300 characters, no text, logos, celebrities or copyrighted characters. Return only one JSON object with string keys caption and image_prompt. No placeholders.";
-  let caption="",imagePrompt="",usedCaptionFallback=false;
-  try{
-   const generated=await env.AI.run("@cf/zai-org/glm-4.7-flash",{prompt,max_tokens:260,temperature:0.2,response_format:{type:"json_object"},chat_template_kwargs:{enable_thinking:false}} as any) as {response?:string;text?:string;choices?:Array<{text?:string}>};
-   const rawText=String(generated.response||generated.text||generated.choices?.[0]?.text||"").trim();
-   const jsonStart=rawText.indexOf("{"),jsonEnd=rawText.lastIndexOf("}");
-   if(jsonStart<0||jsonEnd<=jsonStart)throw new Error("Caption model returned no JSON object");
-   const content=JSON.parse(rawText.slice(jsonStart,jsonEnd+1)) as {caption?:string;image_prompt?:string};
-   caption=String(content.caption||"").trim();
-   imagePrompt=String(content.image_prompt||"").trim();
-   if(!caption||caption.length>700||imagePrompt.length<20||imagePrompt.length>700)throw new Error("Caption model returned invalid field lengths");
-  }catch(error){
+  let caption="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
+  for(let attempt=0;attempt<2&&!caption;attempt++){
+   try{
+    const generated=await env.AI.run("@cf/zai-org/glm-4.7-flash",{prompt,max_tokens:320,temperature:0.1,response_format:{type:"json_object"},chat_template_kwargs:{enable_thinking:false}} as any) as {response?:string;text?:string;choices?:Array<{text?:string}>};
+    const rawText=String(generated.response||generated.text||generated.choices?.[0]?.text||"").trim();
+    const jsonStart=rawText.indexOf("{"),jsonEnd=rawText.lastIndexOf("}");
+    if(jsonStart<0||jsonEnd<=jsonStart)throw new Error("Caption model returned no JSON object");
+    const content=JSON.parse(rawText.slice(jsonStart,jsonEnd+1)) as {caption?:string;image_prompt?:string};
+    const nextCaption=String(content.caption||"").trim();
+    const nextImagePrompt=String(content.image_prompt||"").trim();
+    if(!nextCaption||nextCaption.length>700||nextImagePrompt.length<20||nextImagePrompt.length>700)throw new Error("Caption model returned invalid field lengths");
+    caption=nextCaption;
+    imagePrompt=nextImagePrompt;
+   }catch(error){lastCaptionError=error;}
+  }
+  if(!caption){
    usedCaptionFallback=true;
-   caption="What do you think about "+trend.topic+"? Join the global conversation. #TrendingNow";
-   imagePrompt="A distinct original square abstract illustration inspired by the topic "+trend.topic+", symbolizing a worldwide conversation, no text, logos, real people or copyrighted material.";
-   if(caption.length>700||imagePrompt.length>700)throw new Error("Trend topic is too long for safe fallback content");
+   const displayTopic=trend.topic.replace(/\\s+/g," ").trim();
+   caption="What stands out to you about "+displayTopic+"? Join the global conversation. #TrendingNow";
+   imagePrompt="A distinct original square abstract illustration inspired by the topic "+displayTopic+", symbolizing a worldwide conversation, no text, logos, real people or copyrighted material.";
+   if(caption.length>700||imagePrompt.length>700)throw new Error("Trend topic is too long for safe fallback content: "+String(lastCaptionError||"invalid model response"));
   }
   const image=await generateImageBytes(env,imagePrompt);
   const hash=image.hash,existingAsset=await env.DB.prepare("SELECT object_key FROM media_assets WHERE sha256=?").bind(hash).first<{object_key:string}>();
