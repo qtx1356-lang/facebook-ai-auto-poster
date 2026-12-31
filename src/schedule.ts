@@ -1,4 +1,4 @@
-function localDateParts(date, timeZone) {
+function localDateParts(date: Date, timeZone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -8,14 +8,14 @@ function localDateParts(date, timeZone) {
     minute: "2-digit",
     hourCycle: "h23"
   }).formatToParts(date);
-  const out = {};
+  const out: { year: number; month: number; day: number; hour: number; minute: number } = { year: 0, month: 0, day: 0, hour: 0, minute: 0 };
   for (const part of parts) {
     if (part.type !== "literal") out[part.type] = Number(part.value);
   }
   return out;
 }
 
-function localDateTimeToUtc(year, month, day, hour, minute, timeZone) {
+function localDateTimeToUtc(year: number, month: number, day: number, hour: number, minute: number, timeZone: string) {
   const desired = Date.UTC(year, month - 1, day, hour, minute, 0);
   let guess = desired;
   for (let i = 0; i < 6; i++) {
@@ -28,7 +28,7 @@ function localDateTimeToUtc(year, month, day, hour, minute, timeZone) {
   return new Date(guess);
 }
 
-export function nextScheduleSlots(now, timeZone, anchor, intervalHours, count) {
+export function nextScheduleSlots(now: Date, timeZone: string, anchor: string, intervalHours: number, count: number): string[] {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime()) ||
       typeof timeZone !== "string" || !timeZone.trim() ||
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(anchor) ||
@@ -43,7 +43,7 @@ export function nextScheduleSlots(now, timeZone, anchor, intervalHours, count) {
   const today = localDateParts(now, timeZone);
   const base = Date.UTC(today.year, today.month - 1, today.day);
   const daysToScan = Math.ceil((count * intervalHours) / 24) + 2;
-  const candidates = [];
+  const candidates: string[] = [];
 
   for (let day = -1; day <= daysToScan; day++) {
     const date = new Date(base + day * 86400000);
