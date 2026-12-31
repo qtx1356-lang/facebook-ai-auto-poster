@@ -286,12 +286,22 @@ async function approveDraft(request:Request,env:Env):Promise<Response>{
  return json({ok:true,status:"queued"});
 }
 async function processDuePosts(env:Env){
- const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();
+ const settings=await env.DB.prepare("SELECT auto_publish,timezone,posts_per_day,interval_hours FROM settings WHERE id=1").first<{auto_publish:number;timezone:string;posts_per_day:number;interval_hours:number}>();
  if(!settings||settings.auto_publish!==1)return;
+ const now=new Date();
+ // Enforce the global spacing even for retries or manually queued overdue posts.
+ const last=await env.DB.prepare("SELECT published_at FROM posts WHERE status='published' AND published_at IS NOT NULL ORDER BY published_at DESC LIMIT 1").first<{published_at:string}>();
+ if(last&&now.getTime()-new Date(last.published_at).getTime()<settings.interval_hours*60*60*1000)return;
+ // TrendSpark is configured for India time. Count today's successful posts in
+ // Asia/Kolkata so retries cannot exceed the configured daily publishing cap.
+ if(settings.timezone==="Asia/Kolkata"){
+  const today=await env.DB.prepare("SELECT COUNT(*) AS total FROM posts WHERE status='published' AND published_at IS NOT NULL AND date(published_at,'+5 hours 30 minutes')=date('now','+5 hours 30 minutes')").first<{total:number}>();
+  if((today?.total||0)>=settings.posts_per_day)return;
+ }
  // Publish at most one due post per cron tick. If the Worker was delayed and
  // several slots are overdue, this prevents a catch-up burst that would break
  // the configured spacing between Facebook posts.
- const due=await env.DB.prepare("SELECT id FROM posts WHERE status='queued' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 1").bind(new Date().toISOString()).all<{id:string}>();
+ const due=await env.DB.prepare("SELECT id FROM posts WHERE status='queued' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 1").bind(now.toISOString()).all<{id:string}>();
  for(const item of due.results){try{await publishQueuedPost(env,item.id);}catch(error){await env.DB.prepare("UPDATE posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind("Publisher stopped safely: "+(error instanceof Error?error.message:"unknown error"),item.id).run();}}
 }
 async function publishQueuedPost(env:Env,id:string){
