@@ -5,7 +5,7 @@ Prepare six original image posts per rolling day, exactly four hours apart, usin
 
 ## Discovery inputs
 Use a pluggable provider interface so no single search vendor is required:
-- Google Trends / Trends RSS across 12 markets (US, UK, India, Canada, Australia, Japan, Germany, France, Brazil, South Korea, Singapore, and South Africa): rising search interest and related queries. Merge matching topics across markets and prioritize cross-market momentum; a topic need not appear in every market to qualify.
+- Google Trends / Trends RSS across 12 markets (US, UK, India, Canada, Australia, Japan, Germany, France, Brazil, South Korea, Singapore, and South Africa): rising search interest and related queries. Merge matching topics across markets and prioritize cross-market momentum; a topic need not appear in every market to qualify. Use browser-compatible request headers, at most three concurrent country feeds, one bounded retry for transient errors, per-country failure diagnostics, and a short-lived cache to avoid polling Google every minute.
 - Reddit public community feeds/API: discussion velocity and recurring questions, filtered to relevant communities.
 - Reputable news RSS feeds: fast-moving public events, with source and publication timestamp retained.
 - Optional creator/industry trend feeds configured by the Page owner.
@@ -38,7 +38,7 @@ The Worker now exposes an authenticated manual draft-generation endpoint, `POST 
 - reads Google Trends RSS across 12 markets and scores candidates using approximate traffic, recency, and the number of markets where each topic is trending;
 - excludes a conservative list of sensitive-event topics;
 - avoids topics already recorded in the previous 14 days;
-- asks Workers AI for a caption and an original image brief, with instructions not to invent factual claims;
+- asks Workers AI IBM Granite 4.0 H Micro for a caption and an original image brief in JSON mode, with instructions not to invent factual claims;
 - generates an original image using FLUX.1 schnell, stores it in the private Supabase bucket, and writes media metadata to D1;
 - labels discovered topics as `GLOBAL` and prompts captions for an international audience rather than assuming India-only readership;
 - creates a `draft` post at an available upcoming schedule slot.
