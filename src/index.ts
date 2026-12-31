@@ -288,7 +288,10 @@ async function approveDraft(request:Request,env:Env):Promise<Response>{
 async function processDuePosts(env:Env){
  const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();
  if(!settings||settings.auto_publish!==1)return;
- const due=await env.DB.prepare("SELECT id FROM posts WHERE status='queued' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 3").bind(new Date().toISOString()).all<{id:string}>();
+ // Publish at most one due post per cron tick. If the Worker was delayed and
+ // several slots are overdue, this prevents a catch-up burst that would break
+ // the configured spacing between Facebook posts.
+ const due=await env.DB.prepare("SELECT id FROM posts WHERE status='queued' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 1").bind(new Date().toISOString()).all<{id:string}>();
  for(const item of due.results){try{await publishQueuedPost(env,item.id);}catch(error){await env.DB.prepare("UPDATE posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind("Publisher stopped safely: "+(error instanceof Error?error.message:"unknown error"),item.id).run();}}
 }
 async function publishQueuedPost(env:Env,id:string){
