@@ -46,7 +46,7 @@ export default {
   if(path==="/api/me")return json({authenticated:true});
   if(path==="/api/config"&&request.method==="GET")return json(await env.DB.prepare("SELECT timezone,schedule_anchor,posts_per_day,interval_hours,trend_region,auto_publish FROM settings WHERE id=1").first());
   if(path==="/api/schedule/preview"&&request.method==="GET"){const s=await env.DB.prepare("SELECT timezone,schedule_anchor,interval_hours,posts_per_day FROM settings WHERE id=1").first<{timezone:string;schedule_anchor:string;interval_hours:number;posts_per_day:number}>();if(!s)return json({error:"Settings not initialized"},503);return json({timezone:s.timezone,anchor:s.schedule_anchor,slots:nextScheduleSlots(new Date(),s.timezone,s.schedule_anchor,s.interval_hours,s.posts_per_day)});}
-  if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
+  if(path==="/api/posts/approve"&&request.method==="POST")return approveDraft(request,env);\n  if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
   if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends().catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
   if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
   if(path==="/api/queue/generate"&&request.method==="POST")return generateDraftQueue(request,env);
@@ -113,7 +113,60 @@ async function encryptionKey(secret:string){const raw=await crypto.subtle.digest
 async function encryptToken(value:string,secret:string){const iv=crypto.getRandomValues(new Uint8Array(12)),key=await encryptionKey(secret),cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(value));return "v1."+base64url(iv)+"."+base64url(new Uint8Array(cipher));}
 async function decryptToken(value:string,secret:string){const [version,ivText,dataText]=value.split(".");if(version!=="v1"||!ivText||!dataText)throw new Error("Unsupported encrypted token format");const decode=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));const key=await encryptionKey(secret),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(ivText)},key,decode(dataText));return new TextDecoder().decode(plain);}
 async function fetchGoogleTrends(){const response=await fetch("https://trends.google.com/trending/rss?geo=IN",{headers:{"user-agent":"FacebookAI auto-poster/0.1","accept":"application/rss+xml, application/xml, text/xml"}});if(!response.ok)throw new Error("Google Trends feed returned "+response.status);const xml=await response.text(),decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");const trends=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,20).map((m,i)=>{const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):""};return{id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),source:"Google Trends RSS"}}).filter(x=>x.topic);return{ok:true,region:"IN",fetched_at:new Date().toISOString(),trends};}
-async function processDuePosts(env:Env){const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();if(!settings||settings.auto_publish!==1)return;/* Real publish adapter is deliberately gated until image generation, idempotency/reconciliation and full integration tests are completed. */}
+async function approveDraft(request:Request,env:Env):Promise<Response>{
+ const body=await request.json().catch(()=>({})) as {post_id?:string};
+ if(!body.post_id)return json({error:"post_id is required"},400);
+ const result=await env.DB.prepare("UPDATE posts SET status='queued',last_error=NULL WHERE id=? AND status='draft' AND scheduled_at>?").bind(body.post_id,new Date().toISOString()).run();
+ if(!result.meta.changes)return json({error:"Draft not found, already reviewed, or its scheduled time has passed"},409);
+ await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'approved','Admin approved draft for scheduled publishing')").bind(body.post_id).run();
+ return json({ok:true,status:"queued"});
+}
+async function processDuePosts(env:Env){
+ const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();
+ if(!settings||settings.auto_publish!==1)return;
+ const due=await env.DB.prepare("SELECT id FROM posts WHERE status='queued' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 3").bind(new Date().toISOString()).all<{id:string}>();
+ for(const item of due.results){try{await publishQueuedPost(env,item.id);}catch(error){await env.DB.prepare("UPDATE posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind("Publisher stopped safely: "+(error instanceof Error?error.message:"unknown error"),item.id).run();}}
+}
+async function publishQueuedPost(env:Env,id:string){
+ const claim=await env.DB.prepare("UPDATE posts SET status='publishing',attempts=attempts+1 WHERE id=? AND status='queued'").bind(id).run();
+ if(!claim.meta.changes)return;
+ const post=await env.DB.prepare("SELECT p.id,p.page_id,p.caption,p.image_key,p.attempts,f.page_access_token_enc FROM posts p JOIN facebook_pages f ON f.id=p.page_id WHERE p.id=?").bind(id).first<{id:string;page_id:string;caption:string;image_key:string;attempts:number;page_access_token_enc:string}>();
+ if(!post){await env.DB.prepare("UPDATE posts SET status='failed',last_error='Connected Page token record is missing' WHERE id=?").bind(id).run();return;}
+ if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32){await env.DB.prepare("UPDATE posts SET status='failed',last_error='SESSION_SECRET is not configured' WHERE id=?").bind(id).run();return;}
+ let requestStarted=false;
+ try{
+  const token=await decryptToken(post.page_access_token_enc,env.SESSION_SECRET);
+  const bytes=await downloadSupabaseObject(env,post.image_key);
+  const form=new FormData();
+  form.set("message",post.caption);
+  form.set("access_token",token);
+  form.set("source",new Blob([bytes],{type:"image/jpeg"}),"facebook-post.jpg");
+  requestStarted=true;
+  const response=await fetch("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(post.page_id)+"/photos",{method:"POST",body:form});
+  const data=await response.json().catch(()=>({})) as any;
+  if(!response.ok||data.error){
+   const code=Number(data.error?.code||0),transient=[1,2,4,17,32,341,613].includes(code);
+   const message=String(data.error?.message||"Meta Graph API rejected the photo upload ("+response.status+")").slice(0,500);
+   if(transient&&post.attempts<3){
+    const retryAt=new Date(Date.now()+Math.pow(3,post.attempts)*5*60*1000).toISOString();
+    await env.DB.prepare("UPDATE posts SET status='queued',scheduled_at=?,last_error=? WHERE id=? AND status='publishing'").bind(retryAt,message,id).run();
+    await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'retry_scheduled',?)").bind(id,"Retry at "+retryAt+": "+message).run();
+   }else{
+    await env.DB.prepare("UPDATE posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind(message,id).run();
+    await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'publish_failed',?)").bind(id,message).run();
+   }
+   return;
+  }
+  const metaId=String(data.post_id||data.id||"");
+  if(!metaId)throw new Error("Meta accepted the upload but returned no post identifier; manual reconciliation required");
+  await env.DB.prepare("UPDATE posts SET status='published',meta_post_id=?,published_at=?,last_error=NULL WHERE id=? AND status='publishing'").bind(metaId,new Date().toISOString(),id).run();
+  await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'published',?)").bind(id,"Meta post ID "+metaId).run();
+ }catch(error){
+  const message=(requestStarted?"Ambiguous Meta publish outcome; not retried automatically. ":"Publish failed before Meta request. ")+(error instanceof Error?error.message:"unknown error");
+  await env.DB.prepare("UPDATE posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind(message.slice(0,700),id).run();
+  await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'publish_failed',?)").bind(id,message.slice(0,700)).run();
+ }
+}
 
 function localDateParts(date:Date,timeZone:string){const parts=new Intl.DateTimeFormat("en-CA",{timeZone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(date);const out:any={};for(const p of parts)if(p.type!=="literal")out[p.type]=Number(p.value);return out;}
 function localDateTimeToUtc(year:number,month:number,day:number,hour:number,minute:number,timeZone:string){const desired=Date.UTC(year,month-1,day,hour,minute,0);let guess=desired;for(let i=0;i<4;i++){const p=localDateParts(new Date(guess),timeZone);const observed=Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,0);const delta=desired-observed;if(!delta)break;guess+=delta;}return new Date(guess);}
