@@ -441,12 +441,23 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const created:any[]=[];
  for(let i=0;i<Math.min(available.length,candidates.length);i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
-  const prompt="You write safe, engaging Facebook captions and original image briefs for a worldwide Facebook audience. Return ONLY valid JSON with keys caption and image_prompt. Topic: "+trend.topic+". Region: Global / worldwide. The topic was identified across these markets where available: "+(trend.regions||[]).join(", ")+". Write a natural caption under 450 characters with a friendly hook and up to 3 relevant hashtags. Use internationally understandable context; do not assume the reader is in India. Do not invent facts, statistics, quotes, breaking-news details or claims. If the trend is unclear, frame it as an open-ended question or general conversation. Image prompt: describe a distinct, original square illustration/photo concept related to the topic, without logos, text, celebrities, copyrighted characters or copied photos. Keep image_prompt under 500 characters.";
-  const generated=await env.AI.run("@cf/ibm-granite/granite-4.0-h-micro",{prompt,max_tokens:650,temperature:0.6,response_format:{type:"json_object"}} as any) as {response?:string;text?:string;choices?:Array<{text?:string}>};
-  const raw=String(generated.response||generated.text||generated.choices?.[0]?.text||"").trim().replace(/^\`\`\`(?:json)?/i,"").replace(/\`\`\`$/,"");
-  const content=JSON.parse(raw) as {caption?:string;image_prompt?:string};
-  const caption=String(content.caption||"").trim(),imagePrompt=String(content.image_prompt||"").trim();
-  if(!caption||caption.length>700||imagePrompt.length<20||imagePrompt.length>700)throw new Error("AI returned an invalid caption or image brief for "+trend.topic);
+  const prompt="Create one Facebook caption and one original image brief for an international audience. Topic: "+trend.topic+". Markets: "+(trend.regions||[]).join(", ")+". Do not assume what the topic is or make factual claims; use a neutral question if unclear. Caption under 220 characters and at most two relevant hashtags. Image prompt: a concrete original square illustration under 300 characters, no text, logos, celebrities or copyrighted characters. Return only one JSON object with string keys caption and image_prompt. No placeholders.";
+  let caption="",imagePrompt="",usedCaptionFallback=false;
+  try{
+   const generated=await env.AI.run("@cf/zai-org/glm-4.7-flash",{prompt,max_tokens:260,temperature:0.2,response_format:{type:"json_object"},chat_template_kwargs:{enable_thinking:false}} as any) as {response?:string;text?:string;choices?:Array<{text?:string}>};
+   const rawText=String(generated.response||generated.text||generated.choices?.[0]?.text||"").trim();
+   const jsonStart=rawText.indexOf("{"),jsonEnd=rawText.lastIndexOf("}");
+   if(jsonStart<0||jsonEnd<=jsonStart)throw new Error("Caption model returned no JSON object");
+   const content=JSON.parse(rawText.slice(jsonStart,jsonEnd+1)) as {caption?:string;image_prompt?:string};
+   caption=String(content.caption||"").trim();
+   imagePrompt=String(content.image_prompt||"").trim();
+   if(!caption||caption.length>700||imagePrompt.length<20||imagePrompt.length>700)throw new Error("Caption model returned invalid field lengths");
+  }catch(error){
+   usedCaptionFallback=true;
+   caption="What do you think about "+trend.topic+"? Join the global conversation. #TrendingNow";
+   imagePrompt="A distinct original square abstract illustration inspired by the topic "+trend.topic+", symbolizing a worldwide conversation, no text, logos, real people or copyrighted material.";
+   if(caption.length>700||imagePrompt.length>700)throw new Error("Trend topic is too long for safe fallback content");
+  }
   const image=await generateImageBytes(env,imagePrompt);
   const hash=image.hash,existingAsset=await env.DB.prepare("SELECT object_key FROM media_assets WHERE sha256=?").bind(hash).first<{object_key:string}>();
   const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".jpg";
@@ -455,7 +466,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
   if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
   const postStatus=autoQueue?"queued":"draft";
   await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,?)").bind(postId,active.id,topicId,caption,key,hash,available[i],postStatus).run();
-  if(autoQueue)await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'auto_queued','Generated from worldwide trends by the scheduled automation')").bind(postId).run();
+  if(autoQueue)await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,?,?)").bind(postId,usedCaptionFallback?"auto_queued_fallback":"auto_queued",usedCaptionFallback?"Safe neutral caption fallback used because the caption model returned an invalid response":"Generated from worldwide trends by the scheduled automation").run();
   created.push({id:postId,topic:trend.topic,scheduled_at:available[i],status:postStatus});
  }
  return json({ok:true,created:created.length,posts:created,remaining_candidates:candidates.length-created.length},201);
