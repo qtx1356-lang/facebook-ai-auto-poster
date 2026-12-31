@@ -13,7 +13,7 @@ Use a pluggable provider interface so no single search vendor is required:
 Do not scrape behind logins, bypass rate limits, or use prohibited automation. Keep provider attribution and source URLs in the trend record.
 
 ## Ranking and safety
-Score candidates using recency, growth/velocity, cross-source corroboration, audience relevance, and freshness relative to the Page's recent posts. Down-rank stale, duplicate, highly speculative, sensitive personal events, tragedy, misinformation, and topics that cannot be represented accurately. Require at least one credible source for factual claims. Avoid using a single social post as evidence.
+Score candidates using recency, growth/velocity, cross-source corroboration, audience relevance, and freshness relative to the Page's recent posts. Down-rank stale, duplicate, highly speculative, sensitive personal events, tragedy, misinformation, severe-weather and emergency-alert topics without verified context, and topics that cannot be represented accurately. Require at least one credible source for factual claims. Avoid using a single social post as evidence.
 
 ## Image and caption creation
 For each selected topic:
