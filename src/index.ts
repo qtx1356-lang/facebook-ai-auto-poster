@@ -419,8 +419,8 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  for(let i=0;i<Math.min(available.length,candidates.length);i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
   const prompt="You write safe, engaging Facebook captions and original image briefs for a worldwide Facebook audience. Return ONLY valid JSON with keys caption and image_prompt. Topic: "+trend.topic+". Region: Global / worldwide. The topic was identified across these markets where available: "+(trend.regions||[]).join(", ")+". Write a natural caption under 450 characters with a friendly hook and up to 3 relevant hashtags. Use internationally understandable context; do not assume the reader is in India. Do not invent facts, statistics, quotes, breaking-news details or claims. If the trend is unclear, frame it as an open-ended question or general conversation. Image prompt: describe a distinct, original square illustration/photo concept related to the topic, without logos, text, celebrities, copyrighted characters or copied photos. Keep image_prompt under 500 characters.";
-  const generated=await env.AI.run("@cf/meta/llama-3.1-8b-instruct",{prompt,max_tokens:650,temperature:0.6});
-  const raw=String(generated.response||"").trim().replace(/^\`\`\`(?:json)?/i,"").replace(/\`\`\`$/,"");
+  const generated=await env.AI.run("@cf/ibm-granite/granite-4.0-h-micro",{prompt,max_tokens:650,temperature:0.6,response_format:{type:"json_object"}} as any) as {response?:string;text?:string;choices?:Array<{text?:string}>};
+  const raw=String(generated.response||generated.text||generated.choices?.[0]?.text||"").trim().replace(/^\`\`\`(?:json)?/i,"").replace(/\`\`\`$/,"");
   const content=JSON.parse(raw) as {caption?:string;image_prompt?:string};
   const caption=String(content.caption||"").trim(),imagePrompt=String(content.image_prompt||"").trim();
   if(!caption||caption.length>700||imagePrompt.length<20||imagePrompt.length>700)throw new Error("AI returned an invalid caption or image brief for "+trend.topic);
