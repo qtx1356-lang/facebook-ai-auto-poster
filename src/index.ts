@@ -92,6 +92,33 @@ export default {
   if(path==="/api/posts/reconcile"&&request.method==="POST")return reconcilePost(request,env);
   if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
   if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends().catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
+  if(path==="/api/facebook/verify"&&request.method==="GET"){
+   const page=await env.DB.prepare("SELECT id,page_name,page_access_token_enc FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string;page_name:string;page_access_token_enc:string}>();
+   if(!page)return json({ok:false,error:"No active Facebook Page is selected"},409);
+   if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32||!metaAppId(env)||!metaAppSecret(env))return json({ok:false,error:"Meta credentials or token-encryption key are not configured"},503);
+   try{
+    const pageToken=await decryptToken(page.page_access_token_enc,env.SESSION_SECRET);
+    const debugUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/debug_token");
+    debugUrl.searchParams.set("input_token",pageToken);
+    debugUrl.searchParams.set("access_token",metaAppId(env)+"|"+metaAppSecret(env));
+    const debug=await graphRequest(debugUrl.toString());
+    const token=debug.data||{};
+    const scopes=Array.isArray(token.scopes)?token.scopes.map((x:unknown)=>String(x)):[];
+    const required=["pages_show_list","pages_read_engagement","pages_manage_posts"];
+    const missing=required.filter(x=>!scopes.includes(x));
+    const identityUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id));
+    identityUrl.searchParams.set("fields","id,name");
+    identityUrl.searchParams.set("access_token",pageToken);
+    const identity=await graphRequest(identityUrl.toString());
+    const appMatches=String(token.app_id||"")===metaAppId(env);
+    const valid=token.is_valid===true;
+    const pageMatches=String(identity.id||"")===page.id;
+    const ok=valid&&appMatches&&pageMatches&&missing.length===0;
+    return json({ok,page:{name:page.page_name,accessible:pageMatches},token:{valid,app_matches:appMatches,expires_at:token.expires_at||0},permissions:{required,granted:required.filter(x=>scopes.includes(x)),missing},publish_test:{performed:false,public_post_created:false},message:ok?"Token and required publishing permissions verified. A real test post is still required before enabling automatic publishing.":"Facebook token validation found an issue. Review the token and permission results; no post was created."},ok?200:409);
+   }catch(error){
+    return json({ok:false,error:"Meta could not validate the saved Page token. Reconnect the Facebook Page if this persists.",detail:error instanceof Error?error.message.slice(0,180):"Unknown Meta API error",publish_test:{performed:false,public_post_created:false}},502);
+   }
+  }
   if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
   if(path==="/api/queue/generate"&&request.method==="POST")return generateDraftQueue(request,env);
   if(path==="/api/storage/status"&&request.method==="GET"){const config=supabaseStorageConfig(env);if(!config)return json({configured:false,bucket:env.SUPABASE_BUCKET||"fb-auto-poster-media"});const check=await fetch(config.base+"/storage/v1/bucket/"+encodeURIComponent(config.bucket),{headers:{"apikey":config.key,"authorization":"Bearer "+config.key}});return json({configured:true,bucket:config.bucket,reachable:check.ok,http_status:check.status});}
