@@ -10,7 +10,9 @@ function localDateParts(date: Date, timeZone: string) {
   }).formatToParts(date);
   const out: { year: number; month: number; day: number; hour: number; minute: number } = { year: 0, month: 0, day: 0, hour: 0, minute: 0 };
   for (const part of parts) {
-    if (part.type !== "literal") out[part.type] = Number(part.value);
+    if (part.type === "year" || part.type === "month" || part.type === "day" || part.type === "hour" || part.type === "minute") {
+      out[part.type] = Number(part.value);
+    }
   }
   return out;
 }
