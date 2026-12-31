@@ -101,7 +101,7 @@ export default {
 };
 async function login(request:Request,env:Env):Promise<Response>{
  const form=request.headers.get("content-type")?.includes("application/x-www-form-urlencoded");
- const body=form?Object.fromEntries(new URLSearchParams(await request.text())):await request.json().catch(()=>({})) as {password?:string};
+ const formData=form?new URLSearchParams(await request.text()):null; const body=form?{password:formData?.get("password")??undefined}:await request.json().catch(()=>({})) as {password?:string};
  const fail=(message:string,status:number)=>form?new Response("<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>Sign in failed</title><body style='font:16px system-ui;background:#0b1020;color:#eef2ff;padding:24px'><h2>Sign in failed</h2><p>"+message+"</p><p><a style='color:#9bbcff' href='/'>Return to sign in</a></p></body>",{status,headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}}):json({error:message},status);
  if(!env.ADMIN_PASSWORD||!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return fail("Configure ADMIN_PASSWORD and a SESSION_SECRET containing at least 32 characters",503);
  if(!body.password||!(await constantTimeEqual(String(body.password),env.ADMIN_PASSWORD)))return fail("Invalid password",401);
