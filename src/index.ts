@@ -1,3 +1,5 @@
+import { nextScheduleSlots } from "./schedule.js";
+
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:{prompt:string;steps?:number;max_tokens?:number;temperature?:number}):Promise<{image?:string;response?:string}>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
  META_APP_ID?:string; META_APP_SECRET?:string; META_REDIRECT_URI?:string; META_GRAPH_VERSION?:string;
@@ -205,10 +207,6 @@ async function publishQueuedPost(env:Env,id:string){
   await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'publish_failed',?)").bind(id,message.slice(0,700)).run();
  }
 }
-
-function localDateParts(date:Date,timeZone:string){const parts=new Intl.DateTimeFormat("en-CA",{timeZone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(date);const out:any={};for(const p of parts)if(p.type!=="literal")out[p.type]=Number(p.value);return out;}
-function localDateTimeToUtc(year:number,month:number,day:number,hour:number,minute:number,timeZone:string){const desired=Date.UTC(year,month-1,day,hour,minute,0);let guess=desired;for(let i=0;i<4;i++){const p=localDateParts(new Date(guess),timeZone);const observed=Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,0);const delta=desired-observed;if(!delta)break;guess+=delta;}return new Date(guess);}
-function nextScheduleSlots(now:Date,timeZone:string,anchor:string,intervalHours:number,count:number){if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(anchor)||!Number.isInteger(intervalHours)||intervalHours<1||intervalHours>24||!Number.isInteger(count)||count<1||count>24)throw new Error("Invalid schedule configuration");const [hour,minute]=anchor.split(":").map(Number),today=localDateParts(now,timeZone),base=Date.UTC(today.year,today.month-1,today.day),candidates:string[]=[];for(let day=-1;day<=3;day++){const d=new Date(base+day*86400000);for(let n=0;n<count;n++){const slot=localDateTimeToUtc(d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate(),hour,minute,timeZone);const scheduled=new Date(slot.getTime()+n*intervalHours*3600000);if(scheduled.getTime()>now.getTime())candidates.push(scheduled.toISOString());}}return [...new Set(candidates)].sort().slice(0,count);}
 
 function supabaseStorageConfig(env:Env){
  if(!env.SUPABASE_URL||!env.SUPABASE_SECRET_KEY)return null;
