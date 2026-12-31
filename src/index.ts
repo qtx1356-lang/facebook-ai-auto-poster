@@ -109,7 +109,8 @@ async function requestMagicLink(request:Request,env:Env):Promise<Response>{
  if(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json({error:"Enter a valid email address"},400);
  if(email!==env.ADMIN_EMAIL.trim().toLowerCase())return json({ok:true,message:"If this address is authorized, a sign-in link has been sent."});
  const base=env.SUPABASE_URL.replace(/\/$/,"");
- const response=await fetch(base+"/auth/v1/otp",{method:"POST",headers:{"apikey":env.SUPABASE_SECRET_KEY,"authorization":"Bearer "+env.SUPABASE_SECRET_KEY,"content-type":"application/json"},body:JSON.stringify({email,create_user:true,options:{should_create_user:true,email_redirect_to:new URL("/auth/confirm",request.url).toString()}})});
+ const otpUrl=new URL(base+"/auth/v1/otp");otpUrl.searchParams.set("redirect_to",new URL("/auth/confirm",request.url).toString());
+ const response=await fetch(otpUrl.toString(),{method:"POST",headers:{"apikey":env.SUPABASE_SECRET_KEY,"authorization":"Bearer "+env.SUPABASE_SECRET_KEY,"content-type":"application/json"},body:JSON.stringify({email,create_user:true})});
  if(!response.ok){const detail=await response.text().catch(()=> "");return json({error:"Supabase could not send the sign-in email ("+response.status+"). Check Auth email settings and the redirect URL allowlist.",detail:detail.slice(0,240)},502);}
  return json({ok:true,message:"Sign-in link sent"});
 }
