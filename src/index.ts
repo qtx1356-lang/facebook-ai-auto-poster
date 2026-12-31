@@ -258,3 +258,74 @@ async function downloadSupabaseObject(env:Env,path:string){
  return new Uint8Array(await response.arrayBuffer());
 }
 async function generateDraftQueue(request:Request,env:Env):Promise<Response>{try{return await generateDraftQueueUnsafe(request,env);}catch(error){return json({error:error instanceof Error?error.message:"Draft generation failed"},502);}}
+async function generateDraftQueueUnsafe(request:Request,env:Env):Promise<Response>{
+ if(!env.AI)return json({error:"Workers AI is not configured"},503);
+ if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured"},503);
+ const active=await env.DB.prepare("SELECT id FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string}>();
+ if(!active)return json({error:"Connect a Facebook Page and select it before creating drafts"},409);
+ const body=await request.json().catch(()=>({})) as {count?:number};
+ const count=Math.max(1,Math.min(6,Math.floor(Number(body.count)||1)));
+ const settings=await env.DB.prepare("SELECT timezone,schedule_anchor,interval_hours,posts_per_day FROM settings WHERE id=1").first<{timezone:string;schedule_anchor:string;interval_hours:number;posts_per_day:number}>();
+ if(!settings)return json({error:"Schedule settings are missing"},503);
+ const slots=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
+ const existing=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE status IN ('draft','queued','publishing','published') AND scheduled_at>=? ORDER BY scheduled_at").bind(new Date().toISOString()).all<{scheduled_at:string}>();
+ const occupied=new Set(existing.results.map(x=>x.scheduled_at));
+ const available=slots.filter(x=>!occupied.has(x)).slice(0,count);
+ if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
+ const feed=await fetchGoogleTrends(),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
+ const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
+ const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
+ const created:any[]=[];
+ for(let i=0;i<Math.min(available.length,candidates.length);i++){
+  const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
+  const prompt="You write safe, engaging Facebook captions and original image briefs. Return ONLY valid JSON with keys caption and image_prompt. Topic: "+trend.topic+". Region: India. Write a natural caption under 450 characters with a friendly hook and up to 3 relevant hashtags. Do not invent facts, statistics, quotes, breaking-news details or claims. If the trend is unclear, frame it as an open-ended question or general conversation. Image prompt: describe a distinct, original square illustration/photo concept related to the topic, without logos, text, celebrities, copyrighted characters or copied photos. Keep image_prompt under 500 characters.";
+  const generated=await env.AI.run("@cf/meta/llama-3.1-8b-instruct",{prompt,max_tokens:650,temperature:0.6});
+  const raw=String(generated.response||"").trim().replace(/^\`\`\`(?:json)?/i,"").replace(/\`\`\`$/,"");
+  const content=JSON.parse(raw) as {caption?:string;image_prompt?:string};
+  const caption=String(content.caption||"").trim(),imagePrompt=String(content.image_prompt||"").trim();
+  if(!caption||caption.length>700||imagePrompt.length<20||imagePrompt.length>700)throw new Error("AI returned an invalid caption or image brief for "+trend.topic);
+  const image=await generateImageBytes(env,imagePrompt);
+  const hash=image.hash,existingAsset=await env.DB.prepare("SELECT object_key FROM media_assets WHERE sha256=?").bind(hash).first<{object_key:string}>();
+  const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".jpg";
+  if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
+  await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"IN",trend.score).run();
+  if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
+  await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,'draft')").bind(postId,active.id,topicId,caption,key,hash,available[i]).run();
+  created.push({id:postId,topic:trend.topic,scheduled_at:available[i],status:"draft"});
+ }
+ return json({ok:true,created:created.length,posts:created,remaining_candidates:candidates.length-created.length},201);
+}
+function isSensitiveTrend(topic:string){return /\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|war|hostage|child abuse)\b/i.test(topic);}
+function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
+ const traffic=Number(String(item.traffic||"").replace(/[^0-9]/g,""))||0;
+ const magnitude=traffic>0?Math.min(40,Math.log10(traffic+1)*8):5;
+ const age=item.published_at?Math.max(0,24-(Date.now()-new Date(item.published_at).getTime())/3600000):8;
+ const lengthPenalty=item.topic.length>90?8:0;
+ return Math.max(0,Math.round((magnitude+age-lengthPenalty)*100)/100);
+}
+async function generateImageBytes(env:Env,prompt:string){
+ const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
+ if(!generated.image)throw new Error("Image model returned no image payload");
+ const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+ if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
+ const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+ return{bytes,hash};
+}
+async function generateImage(request:Request,env:Env):Promise<Response>{
+ if(!env.AI)return json({error:"Workers AI binding is not configured"},503);
+ if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY and create the private bucket."},503);
+ const body=await request.json().catch(()=>({})) as {prompt?:string};
+ const prompt=String(body.prompt||"").trim();if(prompt.length<12||prompt.length>1800)return json({error:"Prompt must be between 12 and 1800 characters"},400);
+ try{
+  const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
+  if(!generated.image)throw new Error("Image model returned no image payload");
+  const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+  if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
+  const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+  const duplicate=await env.DB.prepare("SELECT id FROM media_assets WHERE sha256=?").bind(hash).first<{id:string}>();if(duplicate)return json({ok:true,duplicate:true,id:duplicate.id,sha256:hash});
+  const id=crypto.randomUUID(),key="generated/"+id+".jpg";
+  await uploadSupabaseObject(env,key,bytes,"image/jpeg");
+  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",bytes.byteLength,hash).run();
+  return json({ok:true,id,object_key:key,storage:"supabase",model:"@cf/black-forest-labs/flux-1-schnell",byte_size:bytes.byteLength,sha256:hash},201);
+ }catch(error){return json({error:error instanceof Error?error.message:"Image generation failed"},502);}
+}
