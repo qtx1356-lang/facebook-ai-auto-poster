@@ -48,11 +48,17 @@ export default {
  async fetch(request:Request,env:Env):Promise<Response>{
   const url=new URL(request.url),path=url.pathname;
   if(path==="/"&&request.method==="GET"){const session=await getSession(request,env);return dashboard(!!session);}
+  if(path==="/facebook/test-publish"&&request.method==="GET"){
+   const session=await getSession(request,env);
+   const page=session?'<button id="publish" style="padding:14px 18px;background:#2563eb;color:white;border:0;border-radius:9px;font-size:16px">Publish one test post</button>':'<a href="/" style="color:#93c5fd">Sign in securely first</a>';
+   return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>TrendSpark test publish</title><body style="font:16px system-ui;background:#0b1020;color:#eef2ff;padding:24px;max-width:620px;margin:auto"><h2>TrendSpark · One-time publishing test</h2><p>This creates one clearly labelled test image post on your connected Facebook Page. Automatic publishing remains OFF.</p>'+page+'<p id="status" role="status"></p><script>const b=document.getElementById("publish");if(b)b.onclick=async()=>{b.disabled=true;document.getElementById("status").textContent="Creating and publishing the one-time test post…";try{const r=await fetch("/api/facebook/test-publish",{method:"POST"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Publishing test failed");document.getElementById("status").textContent=d.message||("Test post status: "+d.status)}catch(e){document.getElementById("status").textContent=e.message;b.disabled=false}}</script></body>',{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+  }
   if(path==="/api/health")return json({ok:true,service:"facebook-ai-auto-poster",scheduler:"cron-enabled",publishing:"disabled-until-setup"});
   if(path==="/auth/confirm"&&request.method==="GET")return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verifying sign-in</title><body style="font:16px system-ui;background:#0b1020;color:#eef2ff;padding:24px"><h2>Verifying secure sign-in…</h2><p id="loginmsg">Please wait.</p><script>async function verify(){const h=new URLSearchParams(location.hash.slice(1));const token=h.get('access_token');if(!token||!['magiclink','signup','email'].includes(h.get('type'))){document.getElementById('loginmsg').textContent='Invalid or expired link. Return to the dashboard and request a new one.';return}try{const r=await fetch('/api/auth/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({access_token:token})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Verification failed');location.replace('/')}catch(e){document.getElementById('loginmsg').textContent=e.message}}</script><script>verify()</script></body>`,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}}); 
   if(path==="/api/auth/request-link"&&request.method==="POST")return requestMagicLink(request,env);
   if(path==="/api/auth/confirm"&&request.method==="POST")return confirmMagicLink(request,env);
   if(path.startsWith("/api/")&&!["/api/health","/api/auth/request-link","/api/auth/confirm"].includes(path)&&!(await getSession(request,env)))return json({error:"Your sign-in session is missing or expired. Request a new sign-in link."},401);
+  if(path==="/api/facebook/test-publish"&&request.method==="POST")return testPublish(request,env);
   if(path==="/api/login"&&request.method==="POST")return json({error:"Password sign-in has been disabled. Use the email sign-in link."},410);
   if(path==="/api/logout"&&request.method==="POST")return logout(request,env);
   if(path==="/auth/facebook/callback"&&request.method==="GET")return facebookCallback(request,env);
@@ -135,6 +141,29 @@ export default {
  },
  async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(processDuePosts(env));}
 };
+async function testPublish(_request:Request,env:Env):Promise<Response>{
+ try{
+  const prior=await env.DB.prepare("SELECT id,status,meta_post_id FROM posts WHERE caption LIKE 'TrendSpark connection test:%' ORDER BY created_at DESC LIMIT 1").first<{id:string;status:string;meta_post_id:string|null}>();
+  if(prior)return json({ok:prior.status==="published",status:prior.status,error:prior.status==="published"?undefined:"A TrendSpark test post already exists; duplicate publishing is blocked.",meta_post_id:prior.meta_post_id,message:prior.status==="published"?"The one-time TrendSpark test post was already published. No duplicate was created.":"A previous test attempt exists and needs inspection; no duplicate was created."},prior.status==="published"?200:409);
+  const page=await env.DB.prepare("SELECT id,page_name FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string;page_name:string}>();
+  if(!page)return json({error:"No active Facebook Page is selected"},409);
+  if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return json({error:"Session encryption is not configured"},503);
+  if(!env.AI||!supabaseStorageConfig(env))return json({error:"Image generation or Supabase Storage is not configured"},503);
+  const caption="TrendSpark connection test: Our Facebook publishing connection is working. Thanks for following TrendSpark!";
+  const prompt="Create a polished square social media announcement graphic for a new page named TrendSpark. Use an abstract upward-trending line, subtle spark motif, modern blue and warm yellow palette, clean professional composition. Include legible exact text: TRENDSPARK and CONNECTION TEST. No other text, no logos, no watermark.";
+  const image=await generateImageBytes(env,prompt);
+  const key="generated/"+crypto.randomUUID()+".jpg";
+  await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
+  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,image.hash).run();
+  const id=crypto.randomUUID();
+  await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,NULL,?,?,?,?, 'queued')").bind(id,page.id,caption,key,image.hash,new Date().toISOString()).run();
+  await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'test_publish_started','Admin-authorized one-time TrendSpark publishing test; automatic publishing remains off')").bind(id).run();
+  await publishQueuedPost(env,id);
+  const result=await env.DB.prepare("SELECT status,meta_post_id,last_error FROM posts WHERE id=?").bind(id).first<{status:string;meta_post_id:string|null;last_error:string|null}>();
+  if(result?.status==="published")return json({ok:true,status:"published",meta_post_id:result.meta_post_id,page_name:page.page_name,auto_publish_remains_off:true,message:"The one-time TrendSpark test post was published successfully. Automatic publishing remains OFF."});
+  return json({ok:false,status:result?.status||"unknown",error:result?.last_error||"Facebook did not confirm the test post.",auto_publish_remains_off:true},502);
+ }catch(error){return json({ok:false,error:error instanceof Error?error.message:"Test publishing failed",auto_publish_remains_off:true},502);}
+}
 async function requestMagicLink(request:Request,env:Env):Promise<Response>{
  const isForm=request.headers.get("content-type")?.includes("application/x-www-form-urlencoded")||request.headers.get("content-type")?.includes("multipart/form-data");
  let body:{email?:string}={};
