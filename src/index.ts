@@ -139,7 +139,7 @@ export default {
   }
   return json({error:"Not found"},404);
  },
- async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(Promise.allSettled([processDuePosts(env),replenishAutoQueue(env)]));}
+ async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env)]);for(const result of results)if(result.status==="rejected")console.error("TrendSpark scheduled task failed",result.reason instanceof Error?result.reason.message:"unknown error");})());}
 };
 async function testPublish(_request:Request,env:Env):Promise<Response>{
  try{
