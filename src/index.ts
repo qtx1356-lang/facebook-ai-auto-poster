@@ -10,7 +10,7 @@ const GRAPH_DEFAULT="v27.0";
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const cookieName="__Host-fbap_session";
 function dashboard(){return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Facebook AI Auto Poster</title><style>
-:root{color-scheme:dark;font:15px system-ui;background:#0b1020;color:#eef2ff}*{box-sizing:border-box}body{margin:0;padding:24px;max-width:1050px;margin:auto}h1{font-size:26px;margin:0 0 6px}.muted{color:#a8b3cf}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:20px 0}.card{background:#151d33;border:1px solid #293653;border-radius:14px;padding:18px}.value{font-size:24px;font-weight:700;margin-top:8px}.status{display:inline-block;border-radius:20px;padding:5px 10px;background:#493b16;color:#ffe29a;font-size:12px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #293653}button{background:#315da8;color:white;border:0;padding:11px 14px;border-radius:8px;cursor:pointer}input,select{background:#0b1020;border:1px solid #52617e;color:white;padding:11px;border-radius:8px;width:100%;margin:8px 0}section{margin:18px 0}.note{line-height:1.6;background:#1d2943;padding:14px;border-radius:10px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#app{display:none}@media(max-width:600px){body{padding:16px}td,th{font-size:13px;padding:7px}}</style></head><body><h1>Facebook AI Auto Poster</h1><p class="muted">Standalone publishing control centre</p><div id="login" class="card" style="max-width:430px"><h2>Admin sign in</h2><p class="muted">Use the dashboard password configured by the deployment owner.</p><input id="password" type="password" autocomplete="current-password" placeholder="Dashboard password"><button onclick="login()">Sign in</button><p id="loginmsg" class="muted"></p></div>
+:root{color-scheme:dark;font:15px system-ui;background:#0b1020;color:#eef2ff}*{box-sizing:border-box}body{margin:0;padding:24px;max-width:1050px;margin:auto}h1{font-size:26px;margin:0 0 6px}.muted{color:#a8b3cf}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:20px 0}.card{background:#151d33;border:1px solid #293653;border-radius:14px;padding:18px}.value{font-size:24px;font-weight:700;margin-top:8px}.status{display:inline-block;border-radius:20px;padding:5px 10px;background:#493b16;color:#ffe29a;font-size:12px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #293653}button{background:#315da8;color:white;border:0;padding:11px 14px;border-radius:8px;cursor:pointer}input,select{background:#0b1020;border:1px solid #52617e;color:white;padding:11px;border-radius:8px;width:100%;margin:8px 0}section{margin:18px 0}.note{line-height:1.6;background:#1d2943;padding:14px;border-radius:10px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#app{display:none}@media(max-width:600px){body{padding:16px}td,th{font-size:13px;padding:7px}}</style></head><body><h1>Facebook AI Auto Poster</h1><p class="muted">Standalone publishing control centre</p><div id="login" class="card" style="max-width:430px"><h2>Admin sign in</h2><p class="muted">Use the dashboard password configured by the deployment owner.</p><input id="password" type="password" autocomplete="current-password" placeholder="Dashboard password"><button id="loginButton" type="button">Sign in</button><p id="loginmsg" class="muted"></p></div>
 <div id="app"><span class="status" id="state">Checking system…</span><div class="row" style="justify-content:space-between;margin-top:14px"><h2>Overview</h2><button onclick="logout()">Sign out</button></div>
 <div class="grid"><div class="card"><div class="muted">Daily posts</div><div class="value" id="count">6</div></div><div class="card"><div class="muted">Posting interval</div><div class="value" id="interval">4 hours</div></div><div class="card"><div class="muted">Timezone</div><div class="value" id="tz">Asia/Kolkata</div></div><div class="card"><div class="muted">Publishing mode</div><div class="value" id="mode">Safe / off</div></div></div>
 <section class="card"><h2>System readiness</h2><p class="muted">Live configuration checks. Secrets are never displayed.</p><pre id="readiness" class="muted" style="white-space:pre-wrap">Checking configuration…</pre></section>
@@ -24,7 +24,7 @@ function dashboard(){return new Response(`<!doctype html><html lang="en"><head><
 <script>
 function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>c==="&"?"&amp;":c==="<"?"&lt;":c===">"?"&gt;":c.charCodeAt(0)===34?"&quot;":"&#39;")}
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||('Request failed '+r.status));return d}
-async function login(){try{await api('/api/login',{method:'POST',body:JSON.stringify({password:document.getElementById('password').value})});document.getElementById('loginmsg').textContent='';await boot()}catch(e){document.getElementById('loginmsg').textContent=e.message}}
+async function handleLogin(){try{await api('/api/login',{method:'POST',body:JSON.stringify({password:document.getElementById('password').value})});document.getElementById('loginmsg').textContent='';await boot()}catch(e){document.getElementById('loginmsg').textContent=e.message}}
 async function logout(){await api('/api/logout',{method:'POST'}).catch(()=>{});location.reload()}
 function connectFacebook(){location.href='/auth/facebook/start'}
 async function createDrafts(){try{const count=Number(document.getElementById('draftCount').value);document.getElementById('draftMsg').textContent='Finding trends and preparing drafts…';const d=await api('/api/queue/generate',{method:'POST',body:JSON.stringify({count})});document.getElementById('draftMsg').textContent=d.created+' draft(s) created. '+(d.message||'Review them in Recent posts.');await load()}catch(e){document.getElementById('draftMsg').textContent=e.message}}
@@ -37,7 +37,7 @@ async function reconcilePublished(id){const metaId=prompt('Enter the Facebook po
 async function reconcileNotPublished(id){if(!confirm('Confirm that you checked the Facebook Page and this post is NOT present. Only then will it be requeued.'))return;try{await api('/api/posts/reconcile',{method:'POST',body:JSON.stringify({post_id:id,action:'requeue',confirm_not_published:true})});await load()}catch(e){alert(e.message)}}
 async function load(){const [h,c,p,pg,sc,ready]=await Promise.all([api('/api/health'),api('/api/config'),api('/api/posts'),api('/api/pages'),api('/api/schedule/preview'),api('/api/readiness')]);document.getElementById('readiness').textContent=ready.checks.map(x=>(x.ok?'✓ ':'• ')+x.label+(x.detail?' — '+x.detail:'')).join('\n')+'\n'+ready.summary;const ev=await api('/api/publish/events');const failed=(ev.events||[]).filter(x=>x.status==='failed').reduce((a,x)=>{if(!a.some(y=>y.id===x.id))a.push(x);return a},[]);document.getElementById('recoveryList').innerHTML=failed.length?'<table><thead><tr><th>Post</th><th>Error</th><th>Attempts</th><th>Recovery</th></tr></thead><tbody>'+failed.map(x=>'<tr><td>'+escapeHtml(x.id.slice(0,8))+'</td><td>'+escapeHtml(x.last_error||'Failed')+'</td><td>'+x.attempts+'</td><td><button onclick="reconcilePublished(\''+escapeHtml(x.id)+'\')">Mark published</button> <button onclick="reconcileNotPublished(\''+escapeHtml(x.id)+'\')">Confirm not published & requeue</button></td></tr>').join('')+'</tbody></table>':'No failed posts require reconciliation.';
 document.getElementById('state').textContent=h.ok?'API online':'API unavailable';document.getElementById('count').textContent=c.posts_per_day??6;document.getElementById('interval').textContent=(c.interval_hours??4)+' hours';document.getElementById('tz').textContent=c.timezone??'Asia/Kolkata';document.getElementById('mode').textContent=c.auto_publish?'Automatic':'Safe / off';document.getElementById('scheduleSlots').textContent=sc.slots.map(x=>new Date(x).toLocaleString()).join('  ·  ');const rows=(p.posts||[]).map(x=>'<tr><td><img src="/api/images/view?key='+encodeURIComponent(x.image_key)+'" alt="Post image" width="72" height="72" style="object-fit:cover;border-radius:8px"></td><td>'+new Date(x.scheduled_at).toLocaleString()+'</td><td>'+x.status+'</td><td>'+String(x.caption||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</td><td>'+(x.status==='draft'?'<button onclick="approvePost(\''+escapeHtml(x.id)+'\')">Approve</button>':'')+'</td></tr>').join('');document.getElementById('posts').innerHTML=rows||'<tr><td colspan="5">No posts queued yet.</td></tr>';document.getElementById('pageStatus').textContent=pg.pages.length?pg.pages.filter(x=>x.is_active).map(x=>x.page_name+' (active)').join(', ')||pg.pages.length+' Page(s) connected':'No Facebook Page connected yet';document.getElementById('pageSelect').innerHTML='<option value="">Choose a connected Page</option>'+pg.pages.map(x=>'<option value="'+escapeHtml(x.id)+'">'+escapeHtml(x.page_name)+(x.is_active?' — active':'')+'</option>').join('');await loadAssets();await loadStorage()}
-async function boot(){try{await api('/api/me');document.getElementById('login').style.display='none';document.getElementById('app').style.display='block';await load()}catch{document.getElementById('login').style.display='block';document.getElementById('app').style.display='none'}}boot();
+async function boot(){try{await api('/api/me');document.getElementById('login').style.display='none';document.getElementById('app').style.display='block';await load()}catch{document.getElementById('login').style.display='block';document.getElementById('app').style.display='none'}}document.getElementById('loginButton').addEventListener('click',handleLogin);boot();
 </script></body></html>`,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}})}
 export default {
  async fetch(request:Request,env:Env):Promise<Response>{
@@ -258,74 +258,3 @@ async function downloadSupabaseObject(env:Env,path:string){
  return new Uint8Array(await response.arrayBuffer());
 }
 async function generateDraftQueue(request:Request,env:Env):Promise<Response>{try{return await generateDraftQueueUnsafe(request,env);}catch(error){return json({error:error instanceof Error?error.message:"Draft generation failed"},502);}}
-async function generateDraftQueueUnsafe(request:Request,env:Env):Promise<Response>{
- if(!env.AI)return json({error:"Workers AI is not configured"},503);
- if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured"},503);
- const active=await env.DB.prepare("SELECT id FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string}>();
- if(!active)return json({error:"Connect a Facebook Page and select it before creating drafts"},409);
- const body=await request.json().catch(()=>({})) as {count?:number};
- const count=Math.max(1,Math.min(6,Math.floor(Number(body.count)||1)));
- const settings=await env.DB.prepare("SELECT timezone,schedule_anchor,interval_hours,posts_per_day FROM settings WHERE id=1").first<{timezone:string;schedule_anchor:string;interval_hours:number;posts_per_day:number}>();
- if(!settings)return json({error:"Schedule settings are missing"},503);
- const slots=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
- const existing=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE status IN ('draft','queued','publishing','published') AND scheduled_at>=? ORDER BY scheduled_at").bind(new Date().toISOString()).all<{scheduled_at:string}>();
- const occupied=new Set(existing.results.map(x=>x.scheduled_at));
- const available=slots.filter(x=>!occupied.has(x)).slice(0,count);
- if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
- const feed=await fetchGoogleTrends(),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
- const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
- const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
- const created:any[]=[];
- for(let i=0;i<Math.min(available.length,candidates.length);i++){
-  const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
-  const prompt="You write safe, engaging Facebook captions and original image briefs. Return ONLY valid JSON with keys caption and image_prompt. Topic: "+trend.topic+". Region: India. Write a natural caption under 450 characters with a friendly hook and up to 3 relevant hashtags. Do not invent facts, statistics, quotes, breaking-news details or claims. If the trend is unclear, frame it as an open-ended question or general conversation. Image prompt: describe a distinct, original square illustration/photo concept related to the topic, without logos, text, celebrities, copyrighted characters or copied photos. Keep image_prompt under 500 characters.";
-  const generated=await env.AI.run("@cf/meta/llama-3.1-8b-instruct",{prompt,max_tokens:650,temperature:0.6});
-  const raw=String(generated.response||"").trim().replace(/^\`\`\`(?:json)?/i,"").replace(/\`\`\`$/,"");
-  const content=JSON.parse(raw) as {caption?:string;image_prompt?:string};
-  const caption=String(content.caption||"").trim(),imagePrompt=String(content.image_prompt||"").trim();
-  if(!caption||caption.length>700||imagePrompt.length<20||imagePrompt.length>700)throw new Error("AI returned an invalid caption or image brief for "+trend.topic);
-  const image=await generateImageBytes(env,imagePrompt);
-  const hash=image.hash,existingAsset=await env.DB.prepare("SELECT object_key FROM media_assets WHERE sha256=?").bind(hash).first<{object_key:string}>();
-  const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".jpg";
-  if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
-  await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"IN",trend.score).run();
-  if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
-  await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,'draft')").bind(postId,active.id,topicId,caption,key,hash,available[i]).run();
-  created.push({id:postId,topic:trend.topic,scheduled_at:available[i],status:"draft"});
- }
- return json({ok:true,created:created.length,posts:created,remaining_candidates:candidates.length-created.length},201);
-}
-function isSensitiveTrend(topic:string){return /\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|war|hostage|child abuse)\b/i.test(topic);}
-function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
- const traffic=Number(String(item.traffic||"").replace(/[^0-9]/g,""))||0;
- const magnitude=traffic>0?Math.min(40,Math.log10(traffic+1)*8):5;
- const age=item.published_at?Math.max(0,24-(Date.now()-new Date(item.published_at).getTime())/3600000):8;
- const lengthPenalty=item.topic.length>90?8:0;
- return Math.max(0,Math.round((magnitude+age-lengthPenalty)*100)/100);
-}
-async function generateImageBytes(env:Env,prompt:string){
- const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
- if(!generated.image)throw new Error("Image model returned no image payload");
- const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
- if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
- const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
- return{bytes,hash};
-}
-async function generateImage(request:Request,env:Env):Promise<Response>{
- if(!env.AI)return json({error:"Workers AI binding is not configured"},503);
- if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY and create the private bucket."},503);
- const body=await request.json().catch(()=>({})) as {prompt?:string};
- const prompt=String(body.prompt||"").trim();if(prompt.length<12||prompt.length>1800)return json({error:"Prompt must be between 12 and 1800 characters"},400);
- try{
-  const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
-  if(!generated.image)throw new Error("Image model returned no image payload");
-  const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
-  if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
-  const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
-  const duplicate=await env.DB.prepare("SELECT id FROM media_assets WHERE sha256=?").bind(hash).first<{id:string}>();if(duplicate)return json({ok:true,duplicate:true,id:duplicate.id,sha256:hash});
-  const id=crypto.randomUUID(),key="generated/"+id+".jpg";
-  await uploadSupabaseObject(env,key,bytes,"image/jpeg");
-  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",bytes.byteLength,hash).run();
-  return json({ok:true,id,object_key:key,storage:"supabase",model:"@cf/black-forest-labs/flux-1-schnell",byte_size:bytes.byteLength,sha256:hash},201);
- }catch(error){return json({error:error instanceof Error?error.message:"Image generation failed"},502);}
-}
