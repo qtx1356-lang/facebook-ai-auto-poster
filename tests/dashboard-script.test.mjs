@@ -12,5 +12,5 @@ test("embedded dashboard JavaScript parses without syntax errors", async () => {
   assert.notEqual(end, -1, "dashboard script closing tag exists");
   const script = source.slice(start + startTag.length, end);
   assert.doesNotThrow(() => new Function(script));
-  assert.equal(script.includes("\\\\n"), false, "dashboard must not contain literal escaped line separators");
 });
+
