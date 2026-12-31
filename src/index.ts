@@ -139,7 +139,7 @@ export default {
   }
   return json({error:"Not found"},404);
  },
- async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(processDuePosts(env));}
+ async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env)]);for(const result of results)if(result.status==="rejected")console.error("TrendSpark scheduled task failed",result.reason instanceof Error?result.reason.message:"unknown error");})());}
 };
 async function testPublish(_request:Request,env:Env):Promise<Response>{
  try{
@@ -398,7 +398,7 @@ async function downloadSupabaseObject(env:Env,path:string){
  return new Uint8Array(await response.arrayBuffer());
 }
 async function generateDraftQueue(request:Request,env:Env):Promise<Response>{try{return await generateDraftQueueUnsafe(request,env);}catch(error){return json({error:error instanceof Error?error.message:"Draft generation failed"},502);}}
-async function generateDraftQueueUnsafe(request:Request,env:Env):Promise<Response>{
+async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false):Promise<Response>{
  if(!env.AI)return json({error:"Workers AI is not configured"},503);
  if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured"},503);
  const active=await env.DB.prepare("SELECT id FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string}>();
@@ -430,10 +430,27 @@ async function generateDraftQueueUnsafe(request:Request,env:Env):Promise<Respons
   if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
   await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"GLOBAL",trend.score).run();
   if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
-  await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,'draft')").bind(postId,active.id,topicId,caption,key,hash,available[i]).run();
-  created.push({id:postId,topic:trend.topic,scheduled_at:available[i],status:"draft"});
+  const postStatus=autoQueue?"queued":"draft";
+  await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,?)").bind(postId,active.id,topicId,caption,key,hash,available[i],postStatus).run();
+  if(autoQueue)await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'auto_queued','Generated from worldwide trends by the scheduled automation')").bind(postId).run();
+  created.push({id:postId,topic:trend.topic,scheduled_at:available[i],status:postStatus});
  }
  return json({ok:true,created:created.length,posts:created,remaining_candidates:candidates.length-created.length},201);
+}
+async function replenishAutoQueue(env:Env){
+ const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();
+ if(!settings||settings.auto_publish!==1)return;
+ const lease=await env.DB.prepare("UPDATE auto_queue_state SET lease_until=datetime('now','+20 minutes') WHERE id=1 AND (lease_until IS NULL OR lease_until<CURRENT_TIMESTAMP) AND (retry_after IS NULL OR retry_after<=CURRENT_TIMESTAMP)").run();
+ if(!lease.meta.changes)return;
+ let created=0,errorText:string|null=null;
+ try{
+  const request=new Request("https://internal/auto-queue",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({count:1})});
+  const response=await generateDraftQueueUnsafe(request,env,true);
+  const result=await response.json() as {created?:number;error?:string;message?:string};
+  if(!response.ok)throw new Error(result.error||result.message||("Queue generation returned "+response.status));
+  created=Number(result.created)||0;
+ }catch(error){errorText=(error instanceof Error?error.message:"Automatic queue generation failed").slice(0,700);}
+ await env.DB.prepare("UPDATE auto_queue_state SET lease_until=NULL,last_run_at=CURRENT_TIMESTAMP,last_created=?,last_error=?,retry_after=CASE WHEN ? IS NULL THEN NULL ELSE datetime('now','+15 minutes') END WHERE id=1").bind(created,errorText,errorText).run();
 }
 function isSensitiveTrend(topic:string){return /\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|war|hostage|child abuse)\b/i.test(topic);}
 function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
