@@ -20,11 +20,11 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 - Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh worldwide trends using freshness, traffic, and cross-market presence, excludes sensitive-event keywords, generates globally understandable captions and original image briefs with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
 - Draft approval at `POST /api/posts/approve` moves an upcoming draft to the queued state. The cron publisher uses the Meta Page Photos endpoint with multipart image upload only when the database `auto_publish` setting is explicitly enabled.
 - Manual publishing reconciliation: `GET /api/publish/events` exposes recent publishing events and failed posts. `POST /api/posts/reconcile` lets an admin mark a failed post as published only with a verified Meta post ID, or requeue an ambiguous outcome only after explicitly confirming the post is absent from the Page. Requeues use the next free schedule slot; ambiguous uploads are never retried blindly.
-- Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
+- Cron scheduler checks the database's `auto_publish` flag before queue replenishment and before publishing; both paths do nothing while it is off.
 - Trend-source research and compliance policy in `docs/TREND_PIPELINE.md`.
 
 ## Not production-ready yet
-The guarded Meta Page Photos publisher and admin draft-approval flow are implemented but have not been exercised against a live Page. Automatic scheduled queue replenishment, automated integration tests, live Meta credentials testing, and final Cloudflare deployment remain. Automatic publishing stays OFF; do not set `auto_publish=1` until live tests and recovery checks pass. Never commit secrets.
+The guarded Meta Page Photos publisher and admin draft-approval flow are implemented but have not been exercised against a live Page. Automated integration tests, live Meta credentials testing, and final Cloudflare deployment remain. Automatic publishing must only be enabled after the Page owner has explicitly authorized it and live publishing/recovery checks have passed. Never commit secrets.
 
 ## Local development
 Install Wrangler, create the D1 database, apply migrations 0001–0003, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
@@ -58,7 +58,7 @@ Install Wrangler, create the D1 database, apply migrations 0001–0003, create t
 - Cloudflare D1 database `facebook-ai-auto-poster` is in APAC with migrations 0001–0003 applied. Verified defaults: Asia/Kolkata, 06:00 anchor, 6 posts/day, 4-hour interval, region GLOBAL, automatic publishing OFF.
 - The private Supabase Storage bucket is configured in the Worker as `fb-auto-poster-media`; verify live bucket connectivity from the dashboard before generating images.
 - Facebook Page OAuth is the next setup gate: create/configure a Meta developer app and set `META_APP_ID`, `META_APP_SECRET`, and the exact `META_REDIRECT_URI` shown in the dashboard. No Facebook Pages or posts are currently recorded in D1.
-- Automatic publishing remains OFF. Do not enable it until a real Page connection, test post, and publishing-recovery check have been completed.
+- The production database's automatic publishing setting is controlled separately from code deployment; verify it before making operational claims.
 - GitHub Actions runs strict TypeScript validation and automated schedule tests on pushes and pull requests.
 
 ## Supabase Storage setup
