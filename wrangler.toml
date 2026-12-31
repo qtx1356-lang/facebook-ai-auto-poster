@@ -18,6 +18,7 @@ POST_INTERVAL_HOURS = "4"
 SCHEDULE_ANCHOR = "06:00"
 SUPABASE_URL = "https://rymbukcsxwgzwglotwaf.supabase.co"
 SUPABASE_BUCKET = "fb-auto-poster-media"
+ADMIN_EMAIL = "sanjivsinha06@gmail.com"
 
 [ai]
 binding = "AI"
