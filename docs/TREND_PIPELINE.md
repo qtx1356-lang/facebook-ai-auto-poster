@@ -38,7 +38,7 @@ The Worker now exposes an authenticated manual draft-generation endpoint, `POST 
 - reads Google Trends RSS across 12 markets and scores candidates using approximate traffic, recency, and the number of markets where each topic is trending;
 - excludes a conservative list of sensitive-event topics;
 - avoids topics already recorded in the previous 14 days;
-- asks Workers AI IBM Granite 4.0 H Micro for a caption and an original image brief in JSON mode, with instructions not to invent factual claims;
+- asks Workers AI Z.ai GLM-4.7 Flash with reasoning disabled for a caption and an original image brief in JSON mode, with instructions not to invent factual claims; if the model response is malformed, a neutral template caption and abstract image brief are used instead;
 - generates an original image using FLUX.1 schnell, stores it in the private Supabase bucket, and writes media metadata to D1;
 - labels discovered topics as `GLOBAL` and prompts captions for an international audience rather than assuming India-only readership;
 - creates a `draft` post at an available upcoming schedule slot.
