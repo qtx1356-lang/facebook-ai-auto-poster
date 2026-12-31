@@ -115,8 +115,8 @@ async function requestMagicLink(request:Request,env:Env):Promise<Response>{
  const base=env.SUPABASE_URL.replace(/\/$/,"");
  const otpUrl=new URL(base+"/auth/v1/otp");otpUrl.searchParams.set("redirect_to",new URL("/auth/confirm",request.url).toString());
  const response=await fetch(otpUrl.toString(),{method:"POST",headers:{"apikey":env.SUPABASE_SECRET_KEY,"authorization":"Bearer "+env.SUPABASE_SECRET_KEY,"content-type":"application/json"},body:JSON.stringify({email,create_user:true})});
- if(!response.ok){const detail=await response.text().catch(()=> "");return json({error:"Supabase could not send the sign-in email ("+response.status+"). Check Auth email settings and the redirect URL allowlist.",detail:detail.slice(0,240)},502);}
- return json({ok:true,message:"Sign-in link sent"});
+ if(!response.ok){const detail=await response.text().catch(()=> "");const message="Supabase could not send the sign-in email ("+response.status+"). Check Auth email settings and the redirect URL allowlist.";return isForm?formReply(message,502):json({error:message,detail:detail.slice(0,240)},502);}
+ return isForm?formReply("Sign-in link sent. Check your inbox and spam folder."):json({ok:true,message:"Sign-in link sent"});
 }
 async function confirmMagicLink(request:Request,env:Env):Promise<Response>{
  const body=await request.json().catch(()=>({})) as {access_token?:string};
