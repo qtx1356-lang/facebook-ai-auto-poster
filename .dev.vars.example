@@ -6,7 +6,13 @@ META_APP_SECRET=
 META_REDIRECT_URI=https://YOUR-WORKER-DOMAIN/auth/facebook/callback
 META_GRAPH_VERSION=v27.0
 
-# Supabase Storage (create a private bucket named fb-auto-poster-media)\nSUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co\nSUPABASE_SECRET_KEY=sb_secret_replace_me\nSUPABASE_BUCKET=fb-auto-poster-media\n\n# Workers AI image generation is enabled through the AI binding in wrangler.toml.\n# Add these only if you later select an external image-generation provider.
+# Supabase Storage (create a private bucket named fb-auto-poster-media)
+SUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co
+SUPABASE_SECRET_KEY=sb_secret_replace_me
+SUPABASE_BUCKET=fb-auto-poster-media
+
+# Workers AI image generation is enabled through the AI binding in wrangler.toml.
+# Add these only if you later select an external image-generation provider.
 IMAGE_PROVIDER_API_KEY=
 IMAGE_PROVIDER_BASE_URL=
 
