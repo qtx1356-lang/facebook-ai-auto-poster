@@ -8,13 +8,20 @@ Standalone cloud app for trend-informed AI images and publishing six image posts
 - Original AI-generated images and captions.
 - Official Meta Graph API Page publishing.
 - Server-side scheduler; no device needs to stay online.
-- Safe retries and duplicate prevention.
+- Safe retries and duplicate prevention; publishing stays fail-closed until setup is complete.
 
 ## Architecture
 Cloudflare Worker + D1 + R2, Cron Trigger every minute, Meta OAuth/Page tokens, trend and image-generation providers.
 
-## Current status
-Foundation scaffold. Production publishing requires Cloudflare resources, Meta app credentials/permissions, trend provider and image generation provider credentials. Never commit secrets.
+## Implemented in the current scaffold
+- Read-only dashboard at `/` showing API, schedule, mode and recent post state.
+- `GET /api/health`, `GET /api/config`, `GET /api/posts`.
+- India Google Trends Trending Now RSS adapter at `GET /api/trends`.
+- Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
+- Trend-source research and compliance policy in `docs/TREND_SOURCE_RESEARCH.md`.
+
+## Not production-ready yet
+Facebook OAuth, encrypted Page-token vault, authenticated dashboard/API, AI image/caption provider, topic scoring and queue generation, real Meta photo publishing, reconciliation for ambiguous network outcomes, integration tests, and Cloudflare resource deployment remain to be implemented. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
 
 ## Local development
 Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, configure secrets from .dev.vars.example, set resource IDs in wrangler.toml, then deploy.
