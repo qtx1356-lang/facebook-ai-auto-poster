@@ -486,7 +486,7 @@ async function replenishAutoQueue(env:Env){
  }catch(error){errorText=(error instanceof Error?error.message:"Automatic queue generation failed").slice(0,700);}
  await env.DB.prepare("UPDATE auto_queue_state SET lease_until=NULL,last_run_at=CURRENT_TIMESTAMP,last_created=?,last_error=?,retry_after=CASE WHEN ? IS NULL THEN NULL ELSE datetime('now','+15 minutes') END WHERE id=1").bind(created,errorText,errorText).run();
 }
-function isSensitiveTrend(topic:string){return /\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|war|hostage|child abuse)\b/i.test(topic);}
+function isSensitiveTrend(topic:string){return /\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|tornado|hurricane|thunderstorm|severe weather|wildfire|tsunami|blizzard|heatwave|flash flood|storm warning|weather alert|evacuation|war|hostage|child abuse)\b/i.test(topic);}
 function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
  const traffic=Number(String(item.traffic||"").replace(/[^0-9]/g,""))||0;
  const magnitude=traffic>0?Math.min(40,Math.log10(traffic+1)*8):5;
