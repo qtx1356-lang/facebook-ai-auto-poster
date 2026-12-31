@@ -17,12 +17,12 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 - Password-protected dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
 - `GET /api/health`, `GET /api/config`, `GET /api/posts`, `GET /api/schedule/preview`.
 - India Google Trends Trending Now RSS adapter at `GET /api/trends`.
-- Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh trends, excludes sensitive-event keywords, generates a caption and original image brief with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
+- Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh trends, excludes sensitive-event keywords, generates a caption and original image brief with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.\n- Draft approval at `POST /api/posts/approve` moves an upcoming draft to the queued state. The cron publisher uses the Meta Page Photos endpoint with multipart image upload only when the database `auto_publish` setting is explicitly enabled.
 - Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
 - Trend-source research and compliance policy in `docs/TREND_PIPELINE.md`.
 
 ## Not production-ready yet
-Facebook Page publishing, automatic scheduled queue replenishment, reconciliation for ambiguous network outcomes, full integration tests, real Meta photo publishing and final Cloudflare deployment remain to be completed. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
+Facebook Page publishing, automatic scheduled queue replenishment, reconciliation for ambiguous network outcomes, full integration tests, live Meta credentials testing, ambiguous-outcome reconciliation tooling, full integration tests and final Cloudflare deployment remain to be completed. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
 
 ## Local development
 Install Wrangler, create the D1 database, apply migrations 0001–0003, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
