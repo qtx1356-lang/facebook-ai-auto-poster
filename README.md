@@ -18,7 +18,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 - `GET /api/health`, `GET /api/config`, `GET /api/posts`, `GET /api/schedule/preview`.
 - India Google Trends Trending Now RSS adapter at `GET /api/trends`.
 - Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
-- Trend-source research and compliance policy in `docs/TREND_SOURCE_RESEARCH.md`.
+- Trend-source research and compliance policy in `docs/TREND_PIPELINE.md`.
 
 ## Not production-ready yet
 Facebook Page publishing, topic scoring and queue generation, reconciliation for ambiguous network outcomes, integration tests, and final Cloudflare deployment remain to be completed. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
