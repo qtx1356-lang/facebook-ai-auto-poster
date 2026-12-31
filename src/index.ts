@@ -97,7 +97,7 @@ export default {
   if(path==="/api/publish/events"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT p.id,p.caption,p.status,p.scheduled_at,p.last_error,p.attempts,p.meta_post_id,e.event,e.detail,e.created_at FROM posts p LEFT JOIN publish_events e ON e.post_id=p.id WHERE p.status IN ('failed','publishing','published') OR e.event IS NOT NULL ORDER BY COALESCE(e.created_at,p.created_at) DESC LIMIT 100").all();return json({events:results});}
   if(path==="/api/posts/reconcile"&&request.method==="POST")return reconcilePost(request,env);
   if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
-  if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends().catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
+  if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends(env).catch((error)=>({ok:false,source:"Google Trends RSS",error:error instanceof Error?error.message:"Trend discovery failed",trends:[]})));
   if(path==="/api/facebook/verify"&&request.method==="GET"){
    const page=await env.DB.prepare("SELECT id,page_name,page_access_token_enc FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string;page_name:string;page_access_token_enc:string}>();
    if(!page)return json({ok:false,error:"No active Facebook Page is selected"},409);
@@ -247,23 +247,46 @@ async function constantTimeEqual(a:string,b:string){const ah=await sha256(a),bh=
 async function encryptionKey(secret:string){const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(secret));return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
 async function encryptToken(value:string,secret:string){const iv=crypto.getRandomValues(new Uint8Array(12)),key=await encryptionKey(secret),cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(value));return "v1."+base64url(iv)+"."+base64url(new Uint8Array(cipher));}
 async function decryptToken(value:string,secret:string){const [version,ivText,dataText]=value.split(".");if(version!=="v1"||!ivText||!dataText)throw new Error("Unsupported encrypted token format");const decode=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));const key=await encryptionKey(secret),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(ivText)},key,decode(dataText));return new TextDecoder().decode(plain);}
-async function fetchGoogleTrends(){
- // Aggregate Trending Now signals across multiple major markets.
+async function fetchGoogleTrends(env:Env){
+ const cached=await env.DB.prepare("SELECT payload FROM trend_feed_cache WHERE id=1 AND expires_at>CURRENT_TIMESTAMP").first<{payload:string}>();
+ if(cached){try{return JSON.parse(cached.payload) as {ok:boolean;region:string;regions_checked:number;regions_requested:number;fetched_at:string;trends:any[]};}catch{}}
+ // Aggregate Google Trending Now RSS signals across multiple major markets.
  const regions=["US","GB","IN","CA","AU","JP","DE","FR","BR","KR","SG","ZA"];
- const results=await Promise.allSettled(regions.map(async region=>{
-  const response=await fetch("https://trends.google.com/trending/rss?geo="+region,{headers:{"user-agent":"TrendSpark/1.0 (trend discovery)","accept":"application/rss+xml, application/xml, text/xml"}});
-  if(!response.ok)throw new Error(region+" Trends feed returned "+response.status);
+ type FeedItem={id:number;topic:string;traffic:string;published_at:string;region:string;source:string};
+ const fetchRegion=async(region:string):Promise<FeedItem[]>=>{
+  const url="https://trends.google.com/trending/rss?geo="+region;
+  let response:Response|undefined;
+  for(let attempt=0;attempt<2;attempt++){
+   try{
+    response=await fetch(url,{headers:{"user-agent":"Mozilla/5.0 (compatible; TrendSpark/1.0)","accept":"application/rss+xml, application/xml, text/xml","accept-language":"en-US,en;q=0.9","referer":"https://trends.google.com/"}});
+   }catch(error){
+    if(attempt===0){await new Promise(resolve=>setTimeout(resolve,400));continue;}
+    throw new Error(region+" Trends feed network error: "+(error instanceof Error?error.message:"fetch failed"));
+   }
+   if(response.ok)break;
+   if(attempt===0&&[408,429,500,502,503,504].includes(response.status)){await new Promise(resolve=>setTimeout(resolve,500));continue;}
+   throw new Error(region+" Trends feed returned HTTP "+response.status);
+  }
+  if(!response?.ok)throw new Error(region+" Trends feed did not return a successful response");
   const xml=await response.text();
-  const decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");
-  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,30).map((m,i)=>{
-   const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):"";};
-   return{id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),region,source:"Google Trends RSS"};
-  }).filter(x=>x.topic);
- }));
+  const decode=(value:string)=>value.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");
+  const items=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,30).map((match,index)=>{
+   const field=(tag:string)=>{const hit=match[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):"";};
+   return{id:index+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),region,source:"Google Trends RSS"};
+  }).filter(item=>item.topic);
+  if(!items.length)throw new Error(region+" Trends feed contained no parseable items");
+  return items;
+ };
+ const results:PromiseSettledResult<FeedItem[]>[]=[];
+ for(let offset=0;offset<regions.length;offset+=3){
+  results.push(...await Promise.allSettled(regions.slice(offset,offset+3).map(fetchRegion)));
+ }
  const merged=new Map<string,{id:number;topic:string;traffic:string;published_at:string;regions:string[];source:string}>();
  let successfulRegions=0;
- for(const result of results){
-  if(result.status!=="fulfilled")continue;
+ const failures:string[]=[];
+ for(let index=0;index<results.length;index++){
+  const result=results[index];
+  if(result.status!=="fulfilled"){failures.push(regions[index]+": "+(result.reason instanceof Error?result.reason.message:String(result.reason)));continue;}
   successfulRegions++;
   for(const item of result.value){
    const key=item.topic.toLocaleLowerCase().replace(/\s+/g," ").trim();
@@ -272,10 +295,10 @@ async function fetchGoogleTrends(){
    else merged.set(key,{id:merged.size+1,topic:item.topic,traffic:item.traffic,published_at:item.published_at,regions:[item.region],source:"Google Trends RSS"});
   }
  }
- if(!successfulRegions)throw new Error("No worldwide Google Trends feeds were available");
- const trends=[...merged.values()].map(item=>({...item,international_score:Math.round((item.regions.length*15+trendScore(item))*100)/100}))
-  .sort((a,b)=>b.international_score-a.international_score).slice(0,60);
- return{ok:true,region:"GLOBAL",regions_checked:successfulRegions,regions_requested:regions.length,fetched_at:new Date().toISOString(),trends};
+ if(!successfulRegions)throw new Error("No worldwide Google Trends feeds were available. "+failures.slice(0,6).join("; ").slice(0,900));
+ const output={ok:true,region:"GLOBAL",regions_checked:successfulRegions,regions_requested:regions.length,fetched_at:new Date().toISOString(),trends:[...merged.values()].map(item=>({...item,international_score:Math.round((item.regions.length*15+trendScore(item))*100)/100})).sort((a,b)=>b.international_score-a.international_score).slice(0,60)};
+ await env.DB.prepare("INSERT INTO trend_feed_cache(id,payload,fetched_at,expires_at,last_error) VALUES(1,?,CURRENT_TIMESTAMP,datetime('now','+10 minutes'),NULL) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,expires_at=excluded.expires_at,last_error=NULL").bind(JSON.stringify(output)).run();
+ return output;
 }
 async function reconcilePost(request:Request,env:Env):Promise<Response>{
  const body=await request.json().catch(()=>({})) as {post_id?:string;action?:string;meta_post_id?:string;confirm_not_published?:boolean};
@@ -412,7 +435,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const occupied=new Set(existing.results.map(x=>x.scheduled_at));
  const available=slots.filter(x=>!occupied.has(x)).slice(0,count);
  if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
- const feed=await fetchGoogleTrends(),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
+ const feed=await fetchGoogleTrends(env),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
  const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:Number(x.international_score)||trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
  const created:any[]=[];
