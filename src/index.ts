@@ -1,52 +1,111 @@
 export interface Env {
- DB: D1Database; MEDIA: R2Bucket; APP_TIMEZONE: string; POSTS_PER_DAY: string; POST_INTERVAL_HOURS: string; SCHEDULE_ANCHOR: string;
- META_APP_ID?: string; META_APP_SECRET?: string; META_REDIRECT_URI?: string; META_GRAPH_VERSION?: string;
- TREND_PROVIDER_API_KEY?: string; IMAGE_PROVIDER_API_KEY?: string; IMAGE_PROVIDER_BASE_URL?: string; SESSION_SECRET?: string;
+ DB:D1Database; MEDIA:R2Bucket; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
+ META_APP_ID?:string; META_APP_SECRET?:string; META_REDIRECT_URI?:string; META_GRAPH_VERSION?:string;
+ TREND_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_BASE_URL?:string;
+ SESSION_SECRET?:string; ADMIN_PASSWORD?:string;
 }
+const GRAPH_DEFAULT="v27.0";
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
-const dashboard=()=>new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Facebook AI Auto Poster</title><style>
-:root{color-scheme:dark;font:15px system-ui;background:#0b1020;color:#eef2ff}*{box-sizing:border-box}body{margin:0;padding:28px;max-width:1050px;margin:auto}h1{font-size:26px;margin:0 0 6px}.muted{color:#a8b3cf}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:24px 0}.card{background:#151d33;border:1px solid #293653;border-radius:14px;padding:18px}.value{font-size:24px;font-weight:700;margin-top:8px}.status{display:inline-block;border-radius:20px;padding:5px 10px;background:#493b16;color:#ffe29a;font-size:12px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:12px;border-bottom:1px solid #293653}button{background:#263b65;color:white;border:0;padding:10px 14px;border-radius:8px}section{margin:22px 0}.note{line-height:1.6;background:#1d2943;padding:14px;border-radius:10px}@media(max-width:600px){body{padding:18px}td,th{padding:8px;font-size:13px}}</style></head><body><h1>Facebook AI Auto Poster</h1><p class="muted">Standalone publishing control centre</p><span class="status" id="state">Checking system…</span>
+const cookieName="__Host-fbap_session";
+function dashboard(){return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Facebook AI Auto Poster</title><style>
+:root{color-scheme:dark;font:15px system-ui;background:#0b1020;color:#eef2ff}*{box-sizing:border-box}body{margin:0;padding:24px;max-width:1050px;margin:auto}h1{font-size:26px;margin:0 0 6px}.muted{color:#a8b3cf}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:20px 0}.card{background:#151d33;border:1px solid #293653;border-radius:14px;padding:18px}.value{font-size:24px;font-weight:700;margin-top:8px}.status{display:inline-block;border-radius:20px;padding:5px 10px;background:#493b16;color:#ffe29a;font-size:12px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #293653}button{background:#315da8;color:white;border:0;padding:11px 14px;border-radius:8px;cursor:pointer}input,select{background:#0b1020;border:1px solid #52617e;color:white;padding:11px;border-radius:8px;width:100%;margin:8px 0}section{margin:18px 0}.note{line-height:1.6;background:#1d2943;padding:14px;border-radius:10px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#app{display:none}@media(max-width:600px){body{padding:16px}td,th{font-size:13px;padding:7px}}</style></head><body><h1>Facebook AI Auto Poster</h1><p class="muted">Standalone publishing control centre</p><div id="login" class="card" style="max-width:430px"><h2>Admin sign in</h2><p class="muted">Use the dashboard password configured by the deployment owner.</p><input id="password" type="password" autocomplete="current-password" placeholder="Dashboard password"><button onclick="login()">Sign in</button><p id="loginmsg" class="muted"></p></div>
+<div id="app"><span class="status" id="state">Checking system…</span><div class="row" style="justify-content:space-between;margin-top:14px"><h2>Overview</h2><button onclick="logout()">Sign out</button></div>
 <div class="grid"><div class="card"><div class="muted">Daily posts</div><div class="value" id="count">6</div></div><div class="card"><div class="muted">Posting interval</div><div class="value" id="interval">4 hours</div></div><div class="card"><div class="muted">Timezone</div><div class="value" id="tz">Asia/Kolkata</div></div><div class="card"><div class="muted">Publishing mode</div><div class="value" id="mode">Safe / off</div></div></div>
-<section class="card"><h2>Daily schedule</h2><p class="muted">Default anchor 06:00 IST; six slots repeat every four hours.</p><div id="slots">06:00 · 10:00 · 14:00 · 18:00 · 22:00 · 02:00</div></section>
+<section class="card"><h2>Facebook Page</h2><div id="pageStatus" class="muted">Loading connection…</div><div class="row" style="margin-top:12px"><button onclick="connectFacebook()">Connect Facebook</button><select id="pageSelect" style="max-width:340px"><option value="">Choose a connected Page</option></select><button onclick="selectPage()">Use selected Page</button></div><p id="pageMsg" class="muted"></p></section>
+<section class="card"><h2>Daily schedule</h2><p class="muted">Default anchor 06:00 IST; six slots repeat every four hours.</p><div>06:00 · 10:00 · 14:00 · 18:00 · 22:00 · 02:00</div></section>
 <section class="card"><h2>Recent posts</h2><div style="overflow:auto"><table><thead><tr><th>Scheduled</th><th>Status</th><th>Caption</th></tr></thead><tbody id="posts"><tr><td colspan="3">Loading…</td></tr></tbody></table></div></section>
-<section class="note"><b>Publishing safety is enabled.</b><br>Automatic publishing remains OFF until Facebook Page authorization, encrypted token storage, trend discovery, and AI image generation are configured and verified. This dashboard currently displays system status; it does not connect a Page or publish posts.</section>
+<section class="note"><b>Publishing is still disabled.</b><br>Page connection is an initial integration step. AI image generation, content queue creation, real publishing, and end-to-end testing must be completed before automatic posting is enabled.</section></div>
 <script>
-async function load(){try{const [h,c,p]=await Promise.all([fetch('/api/health').then(r=>r.json()),fetch('/api/config').then(r=>r.json()),fetch('/api/posts').then(r=>r.json())]);document.getElementById('state').textContent=h.ok?'API online':'API unavailable';if(c){document.getElementById('count').textContent=c.posts_per_day??6;document.getElementById('interval').textContent=(c.interval_hours??4)+' hours';document.getElementById('tz').textContent=c.timezone??'Asia/Kolkata';document.getElementById('mode').textContent=c.auto_publish?'Automatic':'Safe / off';}const rows=(p.posts||[]).map(x=>'<tr><td>'+new Date(x.scheduled_at).toLocaleString()+'</td><td>'+x.status+'</td><td>'+String(x.caption||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</td></tr>').join('');document.getElementById('posts').innerHTML=rows||'<tr><td colspan="3">No posts queued yet.</td></tr>';}catch(e){document.getElementById('state').textContent='API connection error';}}load();setInterval(load,60000);
-</script></body></html>`,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||('Request failed '+r.status));return d}
+async function login(){try{await api('/api/login',{method:'POST',body:JSON.stringify({password:document.getElementById('password').value})});document.getElementById('loginmsg').textContent='';await boot()}catch(e){document.getElementById('loginmsg').textContent=e.message}}
+async function logout(){await api('/api/logout',{method:'POST'}).catch(()=>{});location.reload()}
+function connectFacebook(){location.href='/auth/facebook/start'}
+async function selectPage(){try{const id=document.getElementById('pageSelect').value;if(!id)throw new Error('Choose a Page first');await api('/api/pages/select',{method:'POST',body:JSON.stringify({page_id:id})});document.getElementById('pageMsg').textContent='Active Page updated.';await load()}catch(e){document.getElementById('pageMsg').textContent=e.message}}
+async function load(){const [h,c,p,pg]=await Promise.all([api('/api/health'),api('/api/config'),api('/api/posts'),api('/api/pages')]);document.getElementById('state').textContent=h.ok?'API online':'API unavailable';document.getElementById('count').textContent=c.posts_per_day??6;document.getElementById('interval').textContent=(c.interval_hours??4)+' hours';document.getElementById('tz').textContent=c.timezone??'Asia/Kolkata';document.getElementById('mode').textContent=c.auto_publish?'Automatic':'Safe / off';const rows=(p.posts||[]).map(x=>'<tr><td>'+new Date(x.scheduled_at).toLocaleString()+'</td><td>'+x.status+'</td><td>'+String(x.caption||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</td></tr>').join('');document.getElementById('posts').innerHTML=rows||'<tr><td colspan="3">No posts queued yet.</td></tr>';document.getElementById('pageStatus').textContent=pg.pages.length?pg.pages.filter(x=>x.is_active).map(x=>x.page_name+' (active)').join(', ')||pg.pages.length+' Page(s) connected':'No Facebook Page connected yet';document.getElementById('pageSelect').innerHTML='<option value="">Choose a connected Page</option>'+pg.pages.map(x=>'<option value="'+x.id+'">'+x.page_name+(x.is_active?' — active':'')+'</option>').join('')}
+async function boot(){try{await api('/api/me');document.getElementById('login').style.display='none';document.getElementById('app').style.display='block';await load()}catch{document.getElementById('login').style.display='block';document.getElementById('app').style.display='none'}}boot();
+</script></body></html>`,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}})}
 export default {
  async fetch(request:Request,env:Env):Promise<Response>{
-  const url=new URL(request.url);
-  if(url.pathname==="/"&&request.method==="GET") return dashboard();
-  if(url.pathname==="/api/health") return json({ok:true,service:"facebook-ai-auto-poster",scheduler:"cron-enabled",publishing:"disabled-until-setup"});
-  if(url.pathname==="/api/trends"&&request.method==="GET") return json(await fetchGoogleTrends(env.APP_TIMEZONE).catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
-  if(url.pathname==="/api/config"&&request.method==="GET") return json(await env.DB.prepare("SELECT timezone,schedule_anchor,posts_per_day,interval_hours,trend_region,auto_publish FROM settings WHERE id=1").first());
-  if(url.pathname==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
+  const url=new URL(request.url),path=url.pathname;
+  if(path==="/"&&request.method==="GET")return dashboard();
+  if(path==="/api/health")return json({ok:true,service:"facebook-ai-auto-poster",scheduler:"cron-enabled",publishing:"disabled-until-setup"});
+  if(path==="/api/login"&&request.method==="POST")return login(request,env);
+  if(path==="/api/logout"&&request.method==="POST")return logout(request,env);
+  if(path==="/auth/facebook/callback"&&request.method==="GET")return facebookCallback(request,env);
+  if(path==="/auth/facebook/start"&&request.method==="GET"){
+   const session=await getSession(request,env);if(!session)return json({error:"Sign in first"},401);
+   if(!env.META_APP_ID||!env.META_REDIRECT_URI)return json({error:"Meta app credentials and redirect URI are not configured"},503);
+   const state=randomToken(),hash=await sha256(state);
+   await env.DB.prepare("INSERT INTO oauth_states(state_hash,session_id,expires_at) VALUES(?,?,?)").bind(hash,session.id,new Date(Date.now()+10*60*1000).toISOString()).run();
+   const graph=graphVersion(env),auth=new URL("https://www.facebook.com/"+graph+"/dialog/oauth");
+   auth.searchParams.set("client_id",env.META_APP_ID);auth.searchParams.set("redirect_uri",env.META_REDIRECT_URI);auth.searchParams.set("state",state);auth.searchParams.set("response_type","code");auth.searchParams.set("scope","pages_show_list,pages_read_engagement,pages_manage_posts");
+   return Response.redirect(auth.toString(),302);
+  }
+  const session=await getSession(request,env);if(!session)return json({error:"Authentication required"},401);
+  if(path==="/api/me")return json({authenticated:true});
+  if(path==="/api/config"&&request.method==="GET")return json(await env.DB.prepare("SELECT timezone,schedule_anchor,posts_per_day,interval_hours,trend_region,auto_publish FROM settings WHERE id=1").first());
+  if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
+  if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends().catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
+  if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
+  if(path==="/api/pages/select"&&request.method==="POST"){
+   const body=await request.json() as {page_id?:string};if(!body.page_id)return json({error:"page_id is required"},400);
+   const page=await env.DB.prepare("SELECT id FROM facebook_pages WHERE id=?").bind(body.page_id).first();if(!page)return json({error:"Page not found"},404);
+   await env.DB.batch([env.DB.prepare("UPDATE facebook_pages SET is_active=0"),env.DB.prepare("UPDATE facebook_pages SET is_active=1 WHERE id=?").bind(body.page_id)]);
+   return json({ok:true});
+  }
   return json({error:"Not found"},404);
  },
  async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(processDuePosts(env));}
 };
-async function processDuePosts(env:Env){
- // Publishing is intentionally fail-closed until OAuth, encrypted token vault and Graph API adapter are implemented.
- const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();
- if(!settings||settings.auto_publish!==1) return;
- const now=new Date().toISOString();
- const due=await env.DB.prepare("SELECT p.*,f.page_access_token_enc FROM posts p JOIN facebook_pages f ON f.id=p.page_id WHERE p.status='queued' AND p.scheduled_at<=? AND f.is_active=1 ORDER BY p.scheduled_at LIMIT 10").bind(now).all<any>();
- for(const post of due.results??[]){
-  const claim=await env.DB.prepare("UPDATE posts SET status='publishing',attempts=attempts+1 WHERE id=? AND status='queued'").bind(post.id).run();
-  if(!claim.meta.changes) continue;
-  const message="Publishing adapter is not implemented; post held safely. No external publish request was made.";
-  await env.DB.batch([env.DB.prepare("UPDATE posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind(message,post.id),env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,?,?)").bind(post.id,"blocked_not_configured",message)]);
+async function login(request:Request,env:Env):Promise<Response>{
+ if(!env.ADMIN_PASSWORD||!env.SESSION_SECRET)return json({error:"ADMIN_PASSWORD and SESSION_SECRET secrets must be configured"},503);
+ const body=await request.json().catch(()=>({})) as {password?:string};
+ if(!body.password||!(await constantTimeEqual(body.password,env.ADMIN_PASSWORD)))return json({error:"Invalid password"},401);
+ const token=randomToken(),id=crypto.randomUUID(),hash=await sha256(token),expires=new Date(Date.now()+24*60*60*1000).toISOString();
+ await env.DB.prepare("INSERT INTO admin_sessions(id,token_hash,expires_at) VALUES(?,?,?)").bind(id,hash,expires).run();
+ return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookieName+"="+token+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=86400"}});
+}
+async function logout(request:Request,env:Env):Promise<Response>{
+ const token=getCookie(request,cookieName);if(token)await env.DB.prepare("DELETE FROM admin_sessions WHERE token_hash=?").bind(await sha256(token)).run();
+ return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json","cache-control":"no-store","set-cookie":cookieName+"=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"}});
+}
+async function getSession(request:Request,env:Env):Promise<{id:string}|null>{
+ const token=getCookie(request,cookieName);if(!token)return null;
+ const row=await env.DB.prepare("SELECT id FROM admin_sessions WHERE token_hash=? AND expires_at>?").bind(await sha256(token),new Date().toISOString()).first<{id:string}>();
+ return row??null;
+}
+async function facebookCallback(request:Request,env:Env):Promise<Response>{
+ const url=new URL(request.url),code=url.searchParams.get("code"),state=url.searchParams.get("state");
+ if(url.searchParams.get("error"))return new Response("Facebook authorization was cancelled or denied. Return to the dashboard and try again.",{status:400});
+ if(!code||!state||!env.META_APP_ID||!env.META_APP_SECRET||!env.META_REDIRECT_URI||!env.SESSION_SECRET)return new Response("Facebook OAuth is not fully configured.",{status:503});
+ const session=await getSession(request,env);if(!session)return new Response("Your admin session expired. Sign in and connect Facebook again.",{status:401});
+ const stateHash=await sha256(state),row=await env.DB.prepare("SELECT state_hash FROM oauth_states WHERE state_hash=? AND session_id=? AND expires_at>?").bind(stateHash,session.id,new Date().toISOString()).first();
+ if(!row)return new Response("Invalid or expired OAuth state. Start the connection again.",{status:400});
+ await env.DB.prepare("DELETE FROM oauth_states WHERE state_hash=?").bind(stateHash).run();
+ const graph=graphVersion(env),exchange=new URL("https://graph.facebook.com/"+graph+"/oauth/access_token");
+ exchange.searchParams.set("client_id",env.META_APP_ID);exchange.searchParams.set("client_secret",env.META_APP_SECRET);exchange.searchParams.set("redirect_uri",env.META_REDIRECT_URI);exchange.searchParams.set("code",code);
+ const shortToken=await graphRequest(exchange.toString());if(!shortToken.access_token)throw new Error("Meta did not return a user access token");
+ const longUrl=new URL("https://graph.facebook.com/"+graph+"/oauth/access_token");longUrl.searchParams.set("grant_type","fb_exchange_token");longUrl.searchParams.set("client_id",env.META_APP_ID);longUrl.searchParams.set("client_secret",env.META_APP_SECRET);longUrl.searchParams.set("fb_exchange_token",shortToken.access_token);
+ const longToken=await graphRequest(longUrl.toString()),userToken=longToken.access_token||shortToken.access_token;
+ const pagesUrl=new URL("https://graph.facebook.com/"+graph+"/me/accounts");pagesUrl.searchParams.set("fields","id,name,access_token,tasks");pagesUrl.searchParams.set("limit","100");pagesUrl.searchParams.set("access_token",userToken);
+ const pageResult=await graphRequest(pagesUrl.toString()),pages=Array.isArray(pageResult.data)?pageResult.data:[];
+ if(!pages.length)return Response.redirect(new URL("/?facebook= no-pages",url.origin).toString(),302);
+ const statements=[];
+ for(const p of pages){if(!p.id||!p.access_token)continue;const encrypted=await encryptToken(p.access_token,env.SESSION_SECRET);
+  statements.push(env.DB.prepare("INSERT INTO facebook_pages(id,page_name,page_access_token_enc,token_expires_at,is_active) VALUES(?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET page_name=excluded.page_name,page_access_token_enc=excluded.page_access_token_enc,token_expires_at=excluded.token_expires_at").bind(String(p.id),String(p.name||"Facebook Page"),encrypted,null));
  }
+ if(statements.length)await env.DB.batch(statements);
+ return Response.redirect(new URL("/?facebook=connected",url.origin).toString(),302);
 }
-
-async function fetchGoogleTrends(_timezone:string){
- const response=await fetch("https://trends.google.com/trending/rss?geo=IN",{headers:{"user-agent":"FacebookAI auto-poster/0.1 (+trend discovery)","accept":"application/rss+xml, application/xml, text/xml"}});
- if(!response.ok) throw new Error("Google Trends feed returned "+response.status);
- const xml=await response.text();
- const decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");
- const trends=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,20).map((m,i)=>{
-  const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\s\S]*?)<\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):"";};
-  return {id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),source:"Google Trends RSS"};
- }).filter(x=>x.topic);
- return {ok:true,region:"IN",fetched_at:new Date().toISOString(),trends};
-}
+async function graphRequest(url:string):Promise<any>{const response=await fetch(url);const data=await response.json().catch(()=>({}));if(!response.ok||data.error)throw new Error(data.error?.message||"Meta Graph API request failed ("+response.status+")");return data;}
+function graphVersion(env:Env){const v=env.META_GRAPH_VERSION||GRAPH_DEFAULT;return /^v\d+\.\d+$/.test(v)?v:GRAPH_DEFAULT;}
+function getCookie(request:Request,name:string){return (request.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1)||null;}
+function randomToken(){const bytes=crypto.getRandomValues(new Uint8Array(32));return base64url(bytes);}
+function base64url(bytes:Uint8Array){let s="";for(const b of bytes)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+async function sha256(value:string){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");}
+async function constantTimeEqual(a:string,b:string){const ah=await sha256(a),bh=await sha256(b);let diff=0;for(let i=0;i<ah.length;i++)diff|=ah.charCodeAt(i)^bh.charCodeAt(i);return diff===0;}
+async function encryptionKey(secret:string){const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(secret));return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,["encrypt","decrypt"]);}
+async function encryptToken(value:string,secret:string){const iv=crypto.getRandomValues(new Uint8Array(12)),key=await encryptionKey(secret),cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(value));return "v1."+base64url(iv)+"."+base64url(new Uint8Array(cipher));}
+async function decryptToken(value:string,secret:string){const [version,ivText,dataText]=value.split(".");if(version!=="v1"||!ivText||!dataText)throw new Error("Unsupported encrypted token format");const decode=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));const key=await encryptionKey(secret),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(ivText)},key,decode(dataText));return new TextDecoder().decode(plain);}
+async function fetchGoogleTrends(){const response=await fetch("https://trends.google.com/trending/rss?geo=IN",{headers:{"user-agent":"FacebookAI auto-poster/0.1","accept":"application/rss+xml, application/xml, text/xml"}});if(!response.ok)throw new Error("Google Trends feed returned "+response.status);const xml=await response.text(),decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");const trends=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,20).map((m,i)=>{const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):""};return{id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),source:"Google Trends RSS"}}).filter(x=>x.topic);return{ok:true,region:"IN",fetched_at:new Date().toISOString(),trends};}
+async function processDuePosts(env:Env){const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();if(!settings||settings.auto_publish!==1)return;/* Real publish adapter is deliberately gated until image generation, idempotency/reconciliation and full integration tests are completed. */}
