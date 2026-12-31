@@ -62,7 +62,7 @@ export default {
  async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil(processDuePosts(env));}
 };
 async function login(request:Request,env:Env):Promise<Response>{
- if(!env.ADMIN_PASSWORD||!env.SESSION_SECRET)return json({error:"ADMIN_PASSWORD and SESSION_SECRET secrets must be configured"},503);
+ if(!env.ADMIN_PASSWORD||!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return json({error:"Configure ADMIN_PASSWORD and a SESSION_SECRET containing at least 32 characters"},503);
  const body=await request.json().catch(()=>({})) as {password?:string};
  if(!body.password||!(await constantTimeEqual(body.password,env.ADMIN_PASSWORD)))return json({error:"Invalid password"},401);
  const token=randomToken(),id=crypto.randomUUID(),hash=await sha256(token),expires=new Date(Date.now()+24*60*60*1000).toISOString();
@@ -81,7 +81,7 @@ async function getSession(request:Request,env:Env):Promise<{id:string}|null>{
 async function facebookCallback(request:Request,env:Env):Promise<Response>{
  const url=new URL(request.url),code=url.searchParams.get("code"),state=url.searchParams.get("state");
  if(url.searchParams.get("error"))return new Response("Facebook authorization was cancelled or denied. Return to the dashboard and try again.",{status:400});
- if(!code||!state||!env.META_APP_ID||!env.META_APP_SECRET||!env.META_REDIRECT_URI||!env.SESSION_SECRET)return new Response("Facebook OAuth is not fully configured.",{status:503});
+ if(!code||!state||!env.META_APP_ID||!env.META_APP_SECRET||!env.META_REDIRECT_URI||!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return new Response("Facebook OAuth is not fully configured. Check Meta credentials and a 32+ character SESSION_SECRET.",{status:503});
  const session=await getSession(request,env);if(!session)return new Response("Your admin session expired. Sign in and connect Facebook again.",{status:401});
  const stateHash=await sha256(state),row=await env.DB.prepare("SELECT state_hash FROM oauth_states WHERE state_hash=? AND session_id=? AND expires_at>?").bind(stateHash,session.id,new Date().toISOString()).first();
  if(!row)return new Response("Invalid or expired OAuth state. Start the connection again.",{status:400});
@@ -93,7 +93,7 @@ async function facebookCallback(request:Request,env:Env):Promise<Response>{
  const longToken=await graphRequest(longUrl.toString()),userToken=longToken.access_token||shortToken.access_token;
  const pagesUrl=new URL("https://graph.facebook.com/"+graph+"/me/accounts");pagesUrl.searchParams.set("fields","id,name,access_token,tasks");pagesUrl.searchParams.set("limit","100");pagesUrl.searchParams.set("access_token",userToken);
  const pageResult=await graphRequest(pagesUrl.toString()),pages=Array.isArray(pageResult.data)?pageResult.data:[];
- if(!pages.length)return Response.redirect(new URL("/?facebook= no-pages",url.origin).toString(),302);
+ if(!pages.length)return Response.redirect(new URL("/?facebook=no-pages",url.origin).toString(),302);
  const statements=[];
  for(const p of pages){if(!p.id||!p.access_token)continue;const encrypted=await encryptToken(p.access_token,env.SESSION_SECRET);
   statements.push(env.DB.prepare("INSERT INTO facebook_pages(id,page_name,page_access_token_enc,token_expires_at,is_active) VALUES(?,?,?,?,0) ON CONFLICT(id) DO UPDATE SET page_name=excluded.page_name,page_access_token_enc=excluded.page_access_token_enc,token_expires_at=excluded.token_expires_at").bind(String(p.id),String(p.name||"Facebook Page"),encrypted,null));
