@@ -25,3 +25,14 @@ Facebook OAuth, encrypted Page-token vault, authenticated dashboard/API, AI imag
 
 ## Local development
 Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, configure secrets from .dev.vars.example, set resource IDs in wrangler.toml, then deploy.
+
+## Admin access and Facebook Page connection
+- Configure `ADMIN_PASSWORD` and `SESSION_SECRET` as Worker secrets. The dashboard login issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
+- Apply migration `0002_auth_and_oauth.sql` before deploying this version.
+- Configure a Meta app with Facebook Login and set the exact OAuth redirect URI to `https://YOUR-WORKER-DOMAIN/auth/facebook/callback`.
+- Set `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, and `META_GRAPH_VERSION` as secrets/vars. Request only `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts`.
+- OAuth state is single-use, expires after ten minutes, and is bound to the signed-in admin session. Page access tokens are encrypted with AES-GCM using `SESSION_SECRET`; the D1 database stores ciphertext only.
+- The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.
+
+### Required Worker secrets
+`ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`.
