@@ -256,8 +256,8 @@ async function fetchGoogleTrends(){
   if(!response.ok)throw new Error(region+" Trends feed returned "+response.status);
   const xml=await response.text();
   const decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");
-  return [...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/gi)].slice(0,30).map((m,i)=>{
-   const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\\\s\\\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\\[CDATA\\[|\\]\\]>/g,"").trim()):"";};
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,30).map((m,i)=>{
+   const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):"";};
    return{id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),region,source:"Google Trends RSS"};
   }).filter(x=>x.topic);
  }));
@@ -267,7 +267,7 @@ async function fetchGoogleTrends(){
   if(result.status!=="fulfilled")continue;
   successfulRegions++;
   for(const item of result.value){
-   const key=item.topic.toLocaleLowerCase().replace(/\\s+/g," ").trim();
+   const key=item.topic.toLocaleLowerCase().replace(/\s+/g," ").trim();
    const existing=merged.get(key);
    if(existing){if(!existing.regions.includes(item.region))existing.regions.push(item.region);if(Date.parse(item.published_at)>Date.parse(existing.published_at))existing.published_at=item.published_at;}
    else merged.set(key,{id:merged.size+1,topic:item.topic,traffic:item.traffic,published_at:item.published_at,regions:[item.region],source:"Google Trends RSS"});
@@ -448,25 +448,3 @@ async function generateImageBytes(env:Env,prompt:string){
  const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
  if(!generated.image)throw new Error("Image model returned no image payload");
  const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
- if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
- const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
- return{bytes,hash};
-}
-async function generateImage(request:Request,env:Env):Promise<Response>{
- if(!env.AI)return json({error:"Workers AI binding is not configured"},503);
- if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY and create the private bucket."},503);
- const body=await request.json().catch(()=>({})) as {prompt?:string};
- const prompt=String(body.prompt||"").trim();if(prompt.length<12||prompt.length>1800)return json({error:"Prompt must be between 12 and 1800 characters"},400);
- try{
-  const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
-  if(!generated.image)throw new Error("Image model returned no image payload");
-  const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
-  if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
-  const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
-  const duplicate=await env.DB.prepare("SELECT id FROM media_assets WHERE sha256=?").bind(hash).first<{id:string}>();if(duplicate)return json({ok:true,duplicate:true,id:duplicate.id,sha256:hash});
-  const id=crypto.randomUUID(),key="generated/"+id+".jpg";
-  await uploadSupabaseObject(env,key,bytes,"image/jpeg");
-  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",bytes.byteLength,hash).run();
-  return json({ok:true,id,object_key:key,storage:"supabase",model:"@cf/black-forest-labs/flux-1-schnell",byte_size:bytes.byteLength,sha256:hash},201);
- }catch(error){return json({error:error instanceof Error?error.message:"Image generation failed"},502);}
-}
