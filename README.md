@@ -43,3 +43,9 @@ Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, con
 - The dashboard includes an explicit manual test control; it does not automatically spend inference or publish anything.
 - Current Cloudflare Workers AI pricing lists a 10,000-Neuron daily free allocation. Actual usage depends on model, resolution/tiles and steps; monitor the Workers AI dashboard. Six 4-step FLUX.1 schnell images per day are expected to be well below that allocation under the current model pricing, but this is an estimate, not a billing guarantee.
 - R2 must be enabled in the Cloudflare Dashboard before the media bucket can be created or image storage can work.
+
+## Infrastructure state (2026-12-31)
+- Cloudflare D1 database `facebook-ai-auto-poster` has been created in APAC and migrations 0001–0003 have been applied. The default settings row is verified: Asia/Kolkata, 06:00 anchor, 6 posts, 4-hour interval, region IN, automatic publishing OFF.
+- Cloudflare R2 is not enabled on the connected account yet. The Cloudflare API returned the account-level instruction to enable R2 in the Cloudflare Dashboard. Until then, the configured bucket cannot be created and generated images cannot be stored.
+- The Worker has not been deployed. Production secrets still need to be set: `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, and the exact `META_REDIRECT_URI`.
+- GitHub Actions now runs strict TypeScript validation on pushes and pull requests.
