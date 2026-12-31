@@ -1,5 +1,5 @@
 export interface Env {
- DB:D1Database; MEDIA?:R2Bucket; AI?:{run(model:string,input:{prompt:string;steps?:number}):Promise<{image?:string}>}; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
+ DB:D1Database; AI?:{run(model:string,input:{prompt:string;steps?:number}):Promise<{image?:string}>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
  META_APP_ID?:string; META_APP_SECRET?:string; META_REDIRECT_URI?:string; META_GRAPH_VERSION?:string;
  TREND_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_BASE_URL?:string;
  SESSION_SECRET?:string; ADMIN_PASSWORD?:string;
@@ -12,7 +12,7 @@ function dashboard(){return new Response(`<!doctype html><html lang="en"><head><
 <div id="app"><span class="status" id="state">Checking system…</span><div class="row" style="justify-content:space-between;margin-top:14px"><h2>Overview</h2><button onclick="logout()">Sign out</button></div>
 <div class="grid"><div class="card"><div class="muted">Daily posts</div><div class="value" id="count">6</div></div><div class="card"><div class="muted">Posting interval</div><div class="value" id="interval">4 hours</div></div><div class="card"><div class="muted">Timezone</div><div class="value" id="tz">Asia/Kolkata</div></div><div class="card"><div class="muted">Publishing mode</div><div class="value" id="mode">Safe / off</div></div></div>
 <section class="card"><h2>Facebook Page</h2><div id="pageStatus" class="muted">Loading connection…</div><div class="row" style="margin-top:12px"><button onclick="connectFacebook()">Connect Facebook</button><select id="pageSelect" style="max-width:340px"><option value="">Choose a connected Page</option></select><button onclick="selectPage()">Use selected Page</button></div><p id="pageMsg" class="muted"></p></section>
-<section class="card"><h2>AI image test</h2><p class="muted">Generate an original image using Cloudflare Workers AI. Image storage requires the R2 bucket to be enabled.</p><input id="imagePrompt" placeholder="Describe an original image based on a current trend"><button onclick="generateImage()">Generate test image</button><p id="imageMsg" class="muted"></p><div id="assetList" class="muted"></div></section>
+<section class="card"><h2>AI image test</h2><p class="muted">Generate an original image using Cloudflare Workers AI. Image storage uses the configured Supabase Storage bucket.</p><input id="imagePrompt" placeholder="Describe an original image based on a current trend"><button onclick="generateImage()">Generate test image</button><p id="imageMsg" class="muted"></p><div id="assetList" class="muted"></div></section>
 <section class="card"><h2>Daily schedule</h2><p class="muted">Default anchor 06:00 IST; six slots repeat every four hours.</p><div id="scheduleSlots">Loading next posting times…</div></section>
 <section class="card"><h2>Recent posts</h2><div style="overflow:auto"><table><thead><tr><th>Scheduled</th><th>Status</th><th>Caption</th></tr></thead><tbody id="posts"><tr><td colspan="3">Loading…</td></tr></tbody></table></div></section>
 <section class="note"><b>Publishing is still disabled.</b><br>Page connection is an initial integration step. AI image generation, content queue creation, real publishing, and end-to-end testing must be completed before automatic posting is enabled.</section></div>
@@ -20,7 +20,7 @@ function dashboard(){return new Response(`<!doctype html><html lang="en"><head><
 function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>c==="&"?"&amp;":c==="<"?"&lt;":c===">"?"&gt;":c.charCodeAt(0)===34?"&quot;":"&#39;")}\nasync function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||('Request failed '+r.status));return d}
 async function login(){try{await api('/api/login',{method:'POST',body:JSON.stringify({password:document.getElementById('password').value})});document.getElementById('loginmsg').textContent='';await boot()}catch(e){document.getElementById('loginmsg').textContent=e.message}}
 async function logout(){await api('/api/logout',{method:'POST'}).catch(()=>{});location.reload()}
-function connectFacebook(){location.href='/auth/facebook/start'}\nasync function generateImage(){try{const prompt=document.getElementById('imagePrompt').value;document.getElementById('imageMsg').textContent='Generating…';const r=await api('/api/images/generate',{method:'POST',body:JSON.stringify({prompt})});document.getElementById('imageMsg').textContent='Image stored: '+r.object_key;await loadAssets()}catch(e){document.getElementById('imageMsg').textContent=e.message}}\nasync function loadAssets(){try{const d=await api('/api/images');document.getElementById('assetList').textContent=d.assets.length?d.assets.length+' generated asset(s) stored. Latest: '+d.assets[0].prompt:'No generated images stored yet.'}catch{}}
+function connectFacebook(){location.href='/auth/facebook/start'}\nasync function generateImage(){try{const prompt=document.getElementById('imagePrompt').value;document.getElementById('imageMsg').textContent='Generating…';const r=await api('/api/images/generate',{method:'POST',body:JSON.stringify({prompt})});document.getElementById('imageMsg').textContent='Image stored in Supabase: '+r.object_key;await loadAssets()}catch(e){document.getElementById('imageMsg').textContent=e.message}}\nasync function loadAssets(){try{const d=await api('/api/images');document.getElementById('assetList').textContent=d.assets.length?d.assets.length+' generated asset(s) stored. Latest: '+d.assets[0].prompt:'No generated images stored yet.'}catch{}}
 async function selectPage(){try{const id=document.getElementById('pageSelect').value;if(!id)throw new Error('Choose a Page first');await api('/api/pages/select',{method:'POST',body:JSON.stringify({page_id:id})});document.getElementById('pageMsg').textContent='Active Page updated.';await load()}catch(e){document.getElementById('pageMsg').textContent=e.message}}
 async function load(){const [h,c,p,pg,sc]=await Promise.all([api('/api/health'),api('/api/config'),api('/api/posts'),api('/api/pages'),api('/api/schedule/preview')]);document.getElementById('state').textContent=h.ok?'API online':'API unavailable';document.getElementById('count').textContent=c.posts_per_day??6;document.getElementById('interval').textContent=(c.interval_hours??4)+' hours';document.getElementById('tz').textContent=c.timezone??'Asia/Kolkata';document.getElementById('mode').textContent=c.auto_publish?'Automatic':'Safe / off';document.getElementById('scheduleSlots').textContent=sc.slots.map(x=>new Date(x).toLocaleString()).join('  ·  ');const rows=(p.posts||[]).map(x=>'<tr><td>'+new Date(x.scheduled_at).toLocaleString()+'</td><td>'+x.status+'</td><td>'+String(x.caption||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</td></tr>').join('');document.getElementById('posts').innerHTML=rows||'<tr><td colspan="3">No posts queued yet.</td></tr>';document.getElementById('pageStatus').textContent=pg.pages.length?pg.pages.filter(x=>x.is_active).map(x=>x.page_name+' (active)').join(', ')||pg.pages.length+' Page(s) connected':'No Facebook Page connected yet';document.getElementById('pageSelect').innerHTML='<option value="">Choose a connected Page</option>'+pg.pages.map(x=>'<option value="'+escapeHtml(x.id)+'">'+escapeHtml(x.page_name)+(x.is_active?' — active':'')+'</option>').join('');await loadAssets()}
 async function boot(){try{await api('/api/me');document.getElementById('login').style.display='none';document.getElementById('app').style.display='block';await load()}catch{document.getElementById('login').style.display='block';document.getElementById('app').style.display='none'}}boot();
@@ -101,7 +101,7 @@ async function facebookCallback(request:Request,env:Env):Promise<Response>{
  if(statements.length)await env.DB.batch(statements);
  return Response.redirect(new URL("/?facebook=connected",url.origin).toString(),302);
 }
-async function graphRequest(url:string):Promise<any>{const response=await fetch(url);const data=await response.json().catch(()=>({}));if(!response.ok||data.error)throw new Error(data.error?.message||"Meta Graph API request failed ("+response.status+")");return data;}
+async function graphRequest(url:string):Promise<any>{const response=await fetch(url);const data=await response.json().catch(()=>({})) as any;if(!response.ok||data.error)throw new Error(data.error?.message||"Meta Graph API request failed ("+response.status+")");return data;}
 function graphVersion(env:Env){const v=env.META_GRAPH_VERSION||GRAPH_DEFAULT;return /^v\d+\.\d+$/.test(v)?v:GRAPH_DEFAULT;}
 function getCookie(request:Request,name:string){return (request.headers.get("cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="))?.slice(name.length+1)||null;}
 function randomToken(){const bytes=crypto.getRandomValues(new Uint8Array(32));return base64url(bytes);}
@@ -118,9 +118,32 @@ function localDateParts(date:Date,timeZone:string){const parts=new Intl.DateTime
 function localDateTimeToUtc(year:number,month:number,day:number,hour:number,minute:number,timeZone:string){const desired=Date.UTC(year,month-1,day,hour,minute,0);let guess=desired;for(let i=0;i<4;i++){const p=localDateParts(new Date(guess),timeZone);const observed=Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,0);const delta=desired-observed;if(!delta)break;guess+=delta;}return new Date(guess);}
 function nextScheduleSlots(now:Date,timeZone:string,anchor:string,intervalHours:number,count:number){if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(anchor)||!Number.isInteger(intervalHours)||intervalHours<1||intervalHours>24||!Number.isInteger(count)||count<1||count>24)throw new Error("Invalid schedule configuration");const [hour,minute]=anchor.split(":").map(Number),today=localDateParts(now,timeZone),base=Date.UTC(today.year,today.month-1,today.day),candidates:string[]=[];for(let day=-1;day<=3;day++){const d=new Date(base+day*86400000);for(let n=0;n<count;n++){const slot=localDateTimeToUtc(d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate(),hour,minute,timeZone);const scheduled=new Date(slot.getTime()+n*intervalHours*3600000);if(scheduled.getTime()>now.getTime())candidates.push(scheduled.toISOString());}}return [...new Set(candidates)].sort().slice(0,count);}
 
+function supabaseStorageConfig(env:Env){
+ if(!env.SUPABASE_URL||!env.SUPABASE_SECRET_KEY)return null;
+ let base:URL;try{base=new URL(env.SUPABASE_URL);}catch{return null;}
+ if(base.protocol!=="https:"||base.username||base.password)return null;
+ const bucket=env.SUPABASE_BUCKET||"fb-auto-poster-media";
+ if(!/^[a-z0-9][a-z0-9_-]{1,62}$/.test(bucket))return null;
+ return{base:base.origin.replace(/\/$/,""),key:env.SUPABASE_SECRET_KEY,bucket};
+}
+function storageObjectUrl(config:{base:string;key:string;bucket:string},path:string,authenticated=false){
+ const encoded=path.split("/").map(encodeURIComponent).join("/");
+ return config.base+"/storage/v1/object/"+(authenticated?"authenticated/":"")+encodeURIComponent(config.bucket)+"/"+encoded;
+}
+async function uploadSupabaseObject(env:Env,path:string,bytes:Uint8Array,mimeType:string){
+ const config=supabaseStorageConfig(env);if(!config)throw new Error("Configure SUPABASE_URL and SUPABASE_SECRET_KEY; create the private Storage bucket first");
+ const response=await fetch(storageObjectUrl(config,path),{method:"POST",headers:{"apikey":config.key,"authorization":"Bearer "+config.key,"content-type":mimeType,"cache-control":"3600","x-upsert":"false"},body:bytes});
+ if(!response.ok){const detail=await response.text().catch(()=>"");throw new Error("Supabase Storage upload failed ("+response.status+")"+(detail?" — "+detail.slice(0,240):""));}
+}
+async function downloadSupabaseObject(env:Env,path:string){
+ const config=supabaseStorageConfig(env);if(!config)throw new Error("Supabase Storage is not configured");
+ const response=await fetch(storageObjectUrl(config,path,true),{headers:{"apikey":config.key,"authorization":"Bearer "+config.key}});
+ if(!response.ok)throw new Error("Supabase Storage download failed ("+response.status+")");
+ return new Uint8Array(await response.arrayBuffer());
+}
 async function generateImage(request:Request,env:Env):Promise<Response>{
  if(!env.AI)return json({error:"Workers AI binding is not configured"},503);
- if(!env.MEDIA)return json({error:"R2 media bucket is not enabled or bound yet"},503);
+ if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY and create the private bucket."},503);
  const body=await request.json().catch(()=>({})) as {prompt?:string};
  const prompt=String(body.prompt||"").trim();if(prompt.length<12||prompt.length>1800)return json({error:"Prompt must be between 12 and 1800 characters"},400);
  try{
@@ -131,8 +154,8 @@ async function generateImage(request:Request,env:Env):Promise<Response>{
   const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
   const duplicate=await env.DB.prepare("SELECT id FROM media_assets WHERE sha256=?").bind(hash).first<{id:string}>();if(duplicate)return json({ok:true,duplicate:true,id:duplicate.id,sha256:hash});
   const id=crypto.randomUUID(),key="generated/"+id+".jpg";
-  await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:"image/jpeg"},customMetadata:{model:"@cf/black-forest-labs/flux-1-schnell",sha256:hash}});
+  await uploadSupabaseObject(env,key,bytes,"image/jpeg");
   await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",bytes.byteLength,hash).run();
-  return json({ok:true,id,object_key:key,model:"@cf/black-forest-labs/flux-1-schnell",byte_size:bytes.byteLength,sha256:hash},201);
+  return json({ok:true,id,object_key:key,storage:"supabase",model:"@cf/black-forest-labs/flux-1-schnell",byte_size:bytes.byteLength,sha256:hash},201);
  }catch(error){return json({error:error instanceof Error?error.message:"Image generation failed"},502);}
 }
