@@ -21,7 +21,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 - Trend-source research and compliance policy in `docs/TREND_SOURCE_RESEARCH.md`.
 
 ## Not production-ready yet
-Facebook OAuth, encrypted Page-token vault, authenticated dashboard/API, AI image/caption provider, topic scoring and queue generation, real Meta photo publishing, reconciliation for ambiguous network outcomes, integration tests, and Cloudflare resource deployment remain to be implemented. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
+Facebook Page publishing, topic scoring and queue generation, reconciliation for ambiguous network outcomes, integration tests, and final Cloudflare deployment remain to be completed. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
 
 ## Local development
 Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, configure secrets from .dev.vars.example, set resource IDs in wrangler.toml, then deploy.
@@ -32,7 +32,8 @@ Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, con
 - Configure a Meta app with Facebook Login and set the exact OAuth redirect URI to `https://YOUR-WORKER-DOMAIN/auth/facebook/callback`.
 - Set `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, and `META_GRAPH_VERSION` as secrets/vars. Request only `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts`.
 - OAuth state is single-use, expires after ten minutes, and is bound to the signed-in admin session. Page access tokens are encrypted with AES-GCM using `SESSION_SECRET`; the D1 database stores ciphertext only.
-- The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.\n- `POST /api/images/generate` invokes Workers AI FLUX.1 schnell and stores deduplicated JPEG assets in a private Supabase Storage bucket; the manual dashboard test uses an explicit button.
+- The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.
+- `POST /api/images/generate` invokes Workers AI FLUX.1 schnell and stores deduplicated JPEG assets in a private Supabase Storage bucket; the manual dashboard test uses an explicit button.
 
 ### Required Worker secrets
 `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`.
@@ -49,4 +50,9 @@ Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, con
 - Media storage has been switched from Cloudflare R2 to Supabase Storage. The Supabase project, private bucket and Worker secrets still need to be configured.
 - The Worker has not been deployed. Production secrets still need to be set: `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, the exact `META_REDIRECT_URI`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`.
 - GitHub Actions now runs strict TypeScript validation on pushes and pull requests.
-\n## Supabase Storage setup\n- Create a Supabase project and a **private** bucket named `fb-auto-poster-media` (or set `SUPABASE_BUCKET` to another bucket name).\n- Configure Worker secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY`; set `SUPABASE_BUCKET` as a Worker variable if using a different bucket name. Use a server-only Supabase secret key; never expose it in browser code or commit it.\n- Generated images are uploaded through the Supabase Storage REST API. The Worker can retrieve private objects server-side for future Meta photo publishing.\n- Supabase free-plan storage and egress quotas apply; monitor usage and avoid enabling paid upgrades without reviewing costs. See [Supabase Storage uploads](https://supabase.com/docs/guides/storage/uploads/standard-uploads) and [private bucket access](https://supabase.com/docs/guides/storage/buckets/fundamentals).\n
+
+## Supabase Storage setup
+- Create a Supabase project and a **private** bucket named `fb-auto-poster-media` (or set `SUPABASE_BUCKET` to another bucket name).
+- Configure Worker secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY`; set `SUPABASE_BUCKET` as a Worker variable if using a different bucket name. Use a server-only Supabase secret key; never expose it in browser code or commit it.
+- Generated images are uploaded through the Supabase Storage REST API. The Worker can retrieve private objects server-side for future Meta photo publishing.
+- Supabase free-plan storage and egress quotas apply; monitor usage and avoid enabling paid upgrades without reviewing costs. See [Supabase Storage uploads](https://supabase.com/docs/guides/storage/uploads/standard-uploads) and [private bucket access](https://supabase.com/docs/guides/storage/buckets/fundamentals).
