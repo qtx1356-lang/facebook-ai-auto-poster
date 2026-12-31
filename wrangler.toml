@@ -16,6 +16,8 @@ APP_TIMEZONE = "Asia/Kolkata"
 POSTS_PER_DAY = "6"
 POST_INTERVAL_HOURS = "4"
 SCHEDULE_ANCHOR = "06:00"
+SUPABASE_URL = "https://rymbukcsxwgzwglotwaf.supabase.co"
+SUPABASE_BUCKET = "fb-auto-poster-media"
 
 [ai]
 binding = "AI"
