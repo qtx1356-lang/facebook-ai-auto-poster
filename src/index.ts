@@ -110,7 +110,7 @@ async function requestMagicLink(request:Request,env:Env):Promise<Response>{
  const email=String(body.email||"").trim().toLowerCase();
  const formReply=(message:string,status=200)=>new Response(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in status</title><body style="font:16px system-ui;background:#0b1020;color:#eef2ff;padding:28px;max-width:620px;margin:auto"><h2>Facebook AI Auto Poster</h2><p role="status">${message.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]||c))}</p><p><a style="color:#9fc1ff" href="/">Return to sign in</a></p></body></html>`,{status,headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
  if(!env.ADMIN_EMAIL||!env.SUPABASE_URL||!env.SUPABASE_SECRET_KEY)return isForm?formReply("Passwordless email sign-in is not fully configured.",503):json({error:"Passwordless email sign-in is not fully configured"},503);
- if(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return json({error:"Enter a valid email address"},400);
+ if(!email||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return isForm?formReply("Enter a valid email address.",400):json({error:"Enter a valid email address"},400);
  if(email!==env.ADMIN_EMAIL.trim().toLowerCase())return isForm?formReply("If this address is authorized, a sign-in link has been sent. Check your inbox and spam folder."):json({ok:true,message:"If this address is authorized, a sign-in link has been sent."});
  const base=env.SUPABASE_URL.replace(/\/$/,"");
  const otpUrl=new URL(base+"/auth/v1/otp");otpUrl.searchParams.set("redirect_to",new URL("/auth/confirm",request.url).toString());
