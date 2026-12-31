@@ -19,11 +19,12 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 - India Google Trends Trending Now RSS adapter at `GET /api/trends`.
 - Manual trend-to-draft pipeline at `POST /api/queue/generate`: ranks fresh trends, excludes sensitive-event keywords, generates a caption and original image brief with Workers AI, creates the image with FLUX, stores it in private Supabase Storage, and saves a scheduled draft in D1. The dashboard exposes an explicit draft-generation control (1–6 drafts); it never auto-publishes.
 - Draft approval at `POST /api/posts/approve` moves an upcoming draft to the queued state. The cron publisher uses the Meta Page Photos endpoint with multipart image upload only when the database `auto_publish` setting is explicitly enabled.
+- Manual publishing reconciliation: `GET /api/publish/events` exposes recent publishing events and failed posts. `POST /api/posts/reconcile` lets an admin mark a failed post as published only with a verified Meta post ID, or requeue an ambiguous outcome only after explicitly confirming the post is absent from the Page. Requeues use the next free schedule slot; ambiguous uploads are never retried blindly.
 - Cron scheduler checks the database's `auto_publish` flag and does nothing while it is off.
 - Trend-source research and compliance policy in `docs/TREND_PIPELINE.md`.
 
 ## Not production-ready yet
-The guarded Meta Page Photos publisher and admin draft-approval flow are implemented but have not been exercised against a live Page. Automatic scheduled queue replenishment, an admin reconciliation workflow for ambiguous outcomes, integration tests, live Meta credentials testing, and final Cloudflare deployment remain. Automatic publishing stays OFF; do not set `auto_publish=1` until live tests and recovery checks pass. Never commit secrets.
+The guarded Meta Page Photos publisher and admin draft-approval flow are implemented but have not been exercised against a live Page. Automatic scheduled queue replenishment, automated integration tests, live Meta credentials testing, and final Cloudflare deployment remain. Automatic publishing stays OFF; do not set `auto_publish=1` until live tests and recovery checks pass. Never commit secrets.
 
 ## Local development
 Install Wrangler, create the D1 database, apply migrations 0001–0003, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
@@ -39,6 +40,11 @@ Install Wrangler, create the D1 database, apply migrations 0001–0003, create t
 
 ### Required Worker secrets
 `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`.
+
+## Publishing recovery
+- The dashboard includes a Publishing recovery panel for failed posts.
+- For an uncertain Meta upload, verify the Page manually before choosing a recovery action. If the post exists, record its Meta post ID. If it does not exist, explicitly confirm absence before requeueing.
+- This manual step prevents duplicate posts when Meta may have accepted an upload but the response was lost.
 
 ## AI image generation
 - Uses the Cloudflare Workers AI binding and `@cf/black-forest-labs/flux-1-schnell` (4 inference steps) to generate original images.
