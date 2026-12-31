@@ -24,7 +24,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 Facebook Page publishing, topic scoring and queue generation, reconciliation for ambiguous network outcomes, integration tests, and final Cloudflare deployment remain to be completed. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
 
 ## Local development
-Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, configure secrets from .dev.vars.example, set resource IDs in wrangler.toml, then deploy.
+Install Wrangler, create the D1 database, apply migrations 0001–0003, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
 
 ## Admin access and Facebook Page connection
 - Configure `ADMIN_PASSWORD` and `SESSION_SECRET` as Worker secrets. The dashboard login issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
@@ -36,7 +36,7 @@ Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, con
 - `POST /api/images/generate` invokes Workers AI FLUX.1 schnell and stores deduplicated JPEG assets in a private Supabase Storage bucket; the manual dashboard test uses an explicit button.
 
 ### Required Worker secrets
-`ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`.
+`ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`.
 
 ## AI image generation
 - Uses the Cloudflare Workers AI binding and `@cf/black-forest-labs/flux-1-schnell` (4 inference steps) to generate original images.
