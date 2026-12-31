@@ -2,11 +2,15 @@ import { nextScheduleSlots } from "./schedule.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:{prompt:string;steps?:number;max_tokens?:number;temperature?:number}):Promise<{image?:string;response?:string}>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
- META_APP_ID?:string; META_APP_SECRET?:string; META_REDIRECT_URI?:string; META_GRAPH_VERSION?:string;
+ META_APP_ID?:string; META_APP_SECRET?:string; META_REDIRECT_URI?:string; App_ID?:string; App_secret?:string; META_GRAPH_VERSION?:string;
  TREND_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_BASE_URL?:string;
  SESSION_SECRET?:string; ADMIN_PASSWORD?:string; ADMIN_EMAIL?:string;
 }
 const GRAPH_DEFAULT="v27.0";
+const META_CALLBACK_DEFAULT="https://facebook-ai-auto-poster.sanjivsinha06.workers.dev/auth/facebook/callback";
+const metaAppId=(env:Env)=>env.META_APP_ID||env.App_ID||"";
+const metaAppSecret=(env:Env)=>env.META_APP_SECRET||env.App_secret||"";
+const metaRedirectUri=(env:Env)=>env.META_REDIRECT_URI||META_CALLBACK_DEFAULT;
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-store"}});
 const cookieName="__Host-fbap_session";
 function dashboard(authenticated=false){return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Facebook AI Auto Poster</title><style>
@@ -54,11 +58,11 @@ export default {
   if(path==="/auth/facebook/callback"&&request.method==="GET")return facebookCallback(request,env);
   if(path==="/auth/facebook/start"&&request.method==="GET"){
    const session=await getSession(request,env);if(!session)return json({error:"Sign in first"},401);
-   if(!env.META_APP_ID||!env.META_REDIRECT_URI)return json({error:"Meta app credentials and redirect URI are not configured"},503);
+   if(!metaAppId(env)||!metaRedirectUri(env))return json({error:"Meta app credentials and redirect URI are not configured"},503);
    const state=randomToken(),hash=await sha256(state);
    await env.DB.prepare("INSERT INTO oauth_states(state_hash,session_id,expires_at) VALUES(?,?,?)").bind(hash,session.id,new Date(Date.now()+10*60*1000).toISOString()).run();
    const graph=graphVersion(env),auth=new URL("https://www.facebook.com/"+graph+"/dialog/oauth");
-   auth.searchParams.set("client_id",env.META_APP_ID);auth.searchParams.set("redirect_uri",env.META_REDIRECT_URI);auth.searchParams.set("state",state);auth.searchParams.set("response_type","code");auth.searchParams.set("scope","pages_show_list,pages_read_engagement,pages_manage_posts");
+   auth.searchParams.set("client_id",metaAppId(env));auth.searchParams.set("redirect_uri",metaRedirectUri(env));auth.searchParams.set("state",state);auth.searchParams.set("response_type","code");auth.searchParams.set("scope","pages_show_list,pages_read_engagement,pages_manage_posts");
    return Response.redirect(auth.toString(),302);
   }
   const session=await getSession(request,env);if(!session)return json({error:"Authentication required"},401);
@@ -66,7 +70,7 @@ export default {
    const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();
    const activePage=await env.DB.prepare("SELECT id FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string}>();
    const storageConfigured=!!supabaseStorageConfig(env);
-   const metaConfigured=!!(env.META_APP_ID&&env.META_APP_SECRET&&env.META_REDIRECT_URI);
+   const metaConfigured=!!(metaAppId(env)&&metaAppSecret(env)&&metaRedirectUri(env));
    const sessionConfigured=!!(env.ADMIN_EMAIL&&env.SUPABASE_URL&&env.SUPABASE_SECRET_KEY&&env.SESSION_SECRET&&env.SESSION_SECRET.length>=32);
    const checks=[
     {key:"admin",label:"Admin login secrets",ok:sessionConfigured,detail:sessionConfigured?"Passwordless email authentication configured":"Set ADMIN_EMAIL, Supabase Auth credentials, and SESSION_SECRET (32+ characters)"},
@@ -157,15 +161,15 @@ async function getSession(request:Request,env:Env):Promise<{id:string}|null>{
 async function facebookCallback(request:Request,env:Env):Promise<Response>{
  const url=new URL(request.url),code=url.searchParams.get("code"),state=url.searchParams.get("state");
  if(url.searchParams.get("error"))return new Response("Facebook authorization was cancelled or denied. Return to the dashboard and try again.",{status:400});
- if(!code||!state||!env.META_APP_ID||!env.META_APP_SECRET||!env.META_REDIRECT_URI||!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return new Response("Facebook OAuth is not fully configured. Check Meta credentials and a 32+ character SESSION_SECRET.",{status:503});
+ if(!code||!state||!metaAppId(env)||!metaAppSecret(env)||!metaRedirectUri(env)||!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return new Response("Facebook OAuth is not fully configured. Check Meta credentials and a 32+ character SESSION_SECRET.",{status:503});
  const session=await getSession(request,env);if(!session)return new Response("Your admin session expired. Sign in and connect Facebook again.",{status:401});
  const stateHash=await sha256(state),row=await env.DB.prepare("SELECT state_hash FROM oauth_states WHERE state_hash=? AND session_id=? AND expires_at>?").bind(stateHash,session.id,new Date().toISOString()).first();
  if(!row)return new Response("Invalid or expired OAuth state. Start the connection again.",{status:400});
  await env.DB.prepare("DELETE FROM oauth_states WHERE state_hash=?").bind(stateHash).run();
  const graph=graphVersion(env),exchange=new URL("https://graph.facebook.com/"+graph+"/oauth/access_token");
- exchange.searchParams.set("client_id",env.META_APP_ID);exchange.searchParams.set("client_secret",env.META_APP_SECRET);exchange.searchParams.set("redirect_uri",env.META_REDIRECT_URI);exchange.searchParams.set("code",code);
+ exchange.searchParams.set("client_id",metaAppId(env));exchange.searchParams.set("client_secret",metaAppSecret(env));exchange.searchParams.set("redirect_uri",metaRedirectUri(env));exchange.searchParams.set("code",code);
  const shortToken=await graphRequest(exchange.toString());if(!shortToken.access_token)throw new Error("Meta did not return a user access token");
- const longUrl=new URL("https://graph.facebook.com/"+graph+"/oauth/access_token");longUrl.searchParams.set("grant_type","fb_exchange_token");longUrl.searchParams.set("client_id",env.META_APP_ID);longUrl.searchParams.set("client_secret",env.META_APP_SECRET);longUrl.searchParams.set("fb_exchange_token",shortToken.access_token);
+ const longUrl=new URL("https://graph.facebook.com/"+graph+"/oauth/access_token");longUrl.searchParams.set("grant_type","fb_exchange_token");longUrl.searchParams.set("client_id",metaAppId(env));longUrl.searchParams.set("client_secret",metaAppSecret(env));longUrl.searchParams.set("fb_exchange_token",shortToken.access_token);
  const longToken=await graphRequest(longUrl.toString()),userToken=longToken.access_token||shortToken.access_token;
  const pagesUrl=new URL("https://graph.facebook.com/"+graph+"/me/accounts");pagesUrl.searchParams.set("fields","id,name,access_token,tasks");pagesUrl.searchParams.set("limit","100");pagesUrl.searchParams.set("access_token",userToken);
  const pageResult=await graphRequest(pagesUrl.toString()),pages=Array.isArray(pageResult.data)?pageResult.data:[];
