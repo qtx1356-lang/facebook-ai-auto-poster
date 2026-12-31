@@ -36,3 +36,10 @@ Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, con
 
 ### Required Worker secrets
 `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`.
+
+## AI image generation
+- Uses the Cloudflare Workers AI binding and `@cf/black-forest-labs/flux-1-schnell` (4 inference steps) to generate original images.
+- `POST /api/images/generate` stores generated JPEG assets in R2 and records metadata/hash in D1. Exact duplicate image bytes are not stored twice.
+- The dashboard includes an explicit manual test control; it does not automatically spend inference or publish anything.
+- Current Cloudflare Workers AI pricing lists a 10,000-Neuron daily free allocation. Actual usage depends on model, resolution/tiles and steps; monitor the Workers AI dashboard. Six 4-step FLUX.1 schnell images per day are expected to be well below that allocation under the current model pricing, but this is an estimate, not a billing guarantee.
+- R2 must be enabled in the Cloudflare Dashboard before the media bucket can be created or image storage can work.
