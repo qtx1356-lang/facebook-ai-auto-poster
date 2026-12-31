@@ -270,8 +270,8 @@ async function fetchGoogleTrends(env:Env){
   if(!response?.ok)throw new Error(region+" Trends feed did not return a successful response");
   const xml=await response.text();
   const decode=(value:string)=>value.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");
-  const items=[...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/gi)].slice(0,30).map((match,index)=>{
-   const field=(tag:string)=>{const hit=match[1].match(new RegExp("<"+tag+"[^>]*>([\\\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\\[CDATA\\[|\\]\\]>/g,"").trim()):"";};
+  const items=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,30).map((match,index)=>{
+   const field=(tag:string)=>{const hit=match[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\[CDATA\[|\]\]>/g,"").trim()):"";};
    return{id:index+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),region,source:"Google Trends RSS"};
   }).filter(item=>item.topic);
   if(!items.length)throw new Error(region+" Trends feed contained no parseable items");
@@ -289,7 +289,7 @@ async function fetchGoogleTrends(env:Env){
   if(result.status!=="fulfilled"){failures.push(regions[index]+": "+(result.reason instanceof Error?result.reason.message:String(result.reason)));continue;}
   successfulRegions++;
   for(const item of result.value){
-   const key=item.topic.toLocaleLowerCase().replace(/\\s+/g," ").trim();
+   const key=item.topic.toLocaleLowerCase().replace(/\s+/g," ").trim();
    const existing=merged.get(key);
    if(existing){if(!existing.regions.includes(item.region))existing.regions.push(item.region);if(Date.parse(item.published_at)>Date.parse(existing.published_at))existing.published_at=item.published_at;}
    else merged.set(key,{id:merged.size+1,topic:item.topic,traffic:item.traffic,published_at:item.published_at,regions:[item.region],source:"Google Trends RSS"});
