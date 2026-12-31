@@ -248,8 +248,7 @@ async function encryptionKey(secret:string){const raw=await crypto.subtle.digest
 async function encryptToken(value:string,secret:string){const iv=crypto.getRandomValues(new Uint8Array(12)),key=await encryptionKey(secret),cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,new TextEncoder().encode(value));return "v1."+base64url(iv)+"."+base64url(new Uint8Array(cipher));}
 async function decryptToken(value:string,secret:string){const [version,ivText,dataText]=value.split(".");if(version!=="v1"||!ivText||!dataText)throw new Error("Unsupported encrypted token format");const decode=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"=".repeat((4-s.length%4)%4)),c=>c.charCodeAt(0));const key=await encryptionKey(secret),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:decode(ivText)},key,decode(dataText));return new TextDecoder().decode(plain);}
 async function fetchGoogleTrends(){
- // Build a worldwide signal from several major markets rather than treating
- // one country's Trending Now feed as a global list.
+ // Aggregate Trending Now signals across multiple major markets.
  const regions=["US","GB","IN","CA","AU","JP","DE","FR","BR","KR","SG","ZA"];
  const results=await Promise.allSettled(regions.map(async region=>{
   const response=await fetch("https://trends.google.com/trending/rss?geo="+region,{headers:{"user-agent":"TrendSpark/1.0 (trend discovery)","accept":"application/rss+xml, application/xml, text/xml"}});
@@ -448,3 +447,25 @@ async function generateImageBytes(env:Env,prompt:string){
  const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
  if(!generated.image)throw new Error("Image model returned no image payload");
  const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+ if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
+ const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+ return{bytes,hash};
+}
+async function generateImage(request:Request,env:Env):Promise<Response>{
+ if(!env.AI)return json({error:"Workers AI binding is not configured"},503);
+ if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY and create the private bucket."},503);
+ const body=await request.json().catch(()=>({})) as {prompt?:string};
+ const prompt=String(body.prompt||"").trim();if(prompt.length<12||prompt.length>1800)return json({error:"Prompt must be between 12 and 1800 characters"},400);
+ try{
+  const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
+  if(!generated.image)throw new Error("Image model returned no image payload");
+  const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+  if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
+  const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+  const duplicate=await env.DB.prepare("SELECT id FROM media_assets WHERE sha256=?").bind(hash).first<{id:string}>();if(duplicate)return json({ok:true,duplicate:true,id:duplicate.id,sha256:hash});
+  const id=crypto.randomUUID(),key="generated/"+id+".jpg";
+  await uploadSupabaseObject(env,key,bytes,"image/jpeg");
+  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",bytes.byteLength,hash).run();
+  return json({ok:true,id,object_key:key,storage:"supabase",model:"@cf/black-forest-labs/flux-1-schnell",byte_size:bytes.byteLength,sha256:hash},201);
+ }catch(error){return json({error:error instanceof Error?error.message:"Image generation failed"},502);}
+}
