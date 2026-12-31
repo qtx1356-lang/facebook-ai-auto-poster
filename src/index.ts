@@ -18,6 +18,7 @@ export default {
   const url=new URL(request.url);
   if(url.pathname==="/"&&request.method==="GET") return dashboard();
   if(url.pathname==="/api/health") return json({ok:true,service:"facebook-ai-auto-poster",scheduler:"cron-enabled",publishing:"disabled-until-setup"});
+  if(url.pathname==="/api/trends"&&request.method==="GET") return json(await fetchGoogleTrends(env.APP_TIMEZONE).catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
   if(url.pathname==="/api/config"&&request.method==="GET") return json(await env.DB.prepare("SELECT timezone,schedule_anchor,posts_per_day,interval_hours,trend_region,auto_publish FROM settings WHERE id=1").first());
   if(url.pathname==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
   return json({error:"Not found"},404);
@@ -36,4 +37,16 @@ async function processDuePosts(env:Env){
   const message="Publishing adapter is not implemented; post held safely. No external publish request was made.";
   await env.DB.batch([env.DB.prepare("UPDATE posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind(message,post.id),env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,?,?)").bind(post.id,"blocked_not_configured",message)]);
  }
+}
+
+async function fetchGoogleTrends(_timezone:string){
+ const response=await fetch("https://trends.google.com/trending/rss?geo=IN",{headers:{"user-agent":"FacebookAI auto-poster/0.1 (+trend discovery)","accept":"application/rss+xml, application/xml, text/xml"}});
+ if(!response.ok) throw new Error("Google Trends feed returned "+response.status);
+ const xml=await response.text();
+ const decode=(s:string)=>s.replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'");
+ const trends=[...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/gi)].slice(0,20).map((m,i)=>{
+  const field=(tag:string)=>{const hit=m[1].match(new RegExp("<"+tag+"[^>]*>([\\s\\S]*?)<\\/"+tag+">","i"));return hit?decode(hit[1].replace(/<!\\[CDATA\\[|\\]\\]>/g,"").trim()):"";};
+  return {id:i+1,topic:field("title"),traffic:field("ht:approx_traffic"),published_at:field("pubDate"),source:"Google Trends RSS"};
+ }).filter(x=>x.topic);
+ return {ok:true,region:"IN",fetched_at:new Date().toISOString(),trends};
 }
