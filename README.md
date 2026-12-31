@@ -57,7 +57,7 @@ Install Wrangler, create the D1 database, apply migrations 0001–0003, create t
 - Cloudflare D1 database `facebook-ai-auto-poster` has been created in APAC and migrations 0001–0003 have been applied. The default settings row is verified: Asia/Kolkata, 06:00 anchor, 6 posts, 4-hour interval, region IN, automatic publishing OFF.
 - Media storage has been switched from Cloudflare R2 to Supabase Storage. The Supabase project, private bucket and Worker secrets still need to be configured.
 - The Worker has not been deployed. Production secrets still need to be set: `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, the exact `META_REDIRECT_URI`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`.
-- GitHub Actions now runs strict TypeScript validation on pushes and pull requests.
+- GitHub Actions runs strict TypeScript validation and automated schedule tests on pushes and pull requests.
 
 ## Supabase Storage setup
 - Create a Supabase project and a **private** bucket named `fb-auto-poster-media` (or set `SUPABASE_BUCKET` to another bucket name).
