@@ -11,7 +11,7 @@ Standalone cloud app for trend-informed AI images and publishing six image posts
 - Safe retries and duplicate prevention; publishing stays fail-closed until setup is complete.
 
 ## Architecture
-Cloudflare Worker + D1 + R2, Cron Trigger every minute, Meta OAuth/Page tokens, trend and image-generation providers.
+Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every minute, Meta OAuth/Page tokens, trend and Workers AI image generation.
 
 ## Implemented in the current scaffold
 - Password-protected dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
@@ -32,20 +32,21 @@ Install Wrangler, create the D1 database, apply migrations/0001_initial.sql, con
 - Configure a Meta app with Facebook Login and set the exact OAuth redirect URI to `https://YOUR-WORKER-DOMAIN/auth/facebook/callback`.
 - Set `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, and `META_GRAPH_VERSION` as secrets/vars. Request only `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts`.
 - OAuth state is single-use, expires after ten minutes, and is bound to the signed-in admin session. Page access tokens are encrypted with AES-GCM using `SESSION_SECRET`; the D1 database stores ciphertext only.
-- The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.\n- `POST /api/images/generate` invokes Workers AI FLUX.1 schnell and stores deduplicated JPEG assets in R2; the manual dashboard test uses an explicit button.
+- The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.\n- `POST /api/images/generate` invokes Workers AI FLUX.1 schnell and stores deduplicated JPEG assets in a private Supabase Storage bucket; the manual dashboard test uses an explicit button.
 
 ### Required Worker secrets
 `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`.
 
 ## AI image generation
 - Uses the Cloudflare Workers AI binding and `@cf/black-forest-labs/flux-1-schnell` (4 inference steps) to generate original images.
-- `POST /api/images/generate` stores generated JPEG assets in R2 and records metadata/hash in D1. Exact duplicate image bytes are not stored twice.
+- `POST /api/images/generate` stores generated JPEG assets in Supabase Storage and records metadata/hash in D1. Exact duplicate image bytes are not stored twice.
 - The dashboard includes an explicit manual test control; it does not automatically spend inference or publish anything.
 - Current Cloudflare Workers AI pricing lists a 10,000-Neuron daily free allocation. Actual usage depends on model, resolution/tiles and steps; monitor the Workers AI dashboard. Six 4-step FLUX.1 schnell images per day are expected to be well below that allocation under the current model pricing, but this is an estimate, not a billing guarantee.
-- R2 must be enabled in the Cloudflare Dashboard before the media bucket can be created or image storage can work.
+- Supabase Storage must be configured with a private bucket and Worker secrets before image storage can work.
 
 ## Infrastructure state (2026-12-31)
 - Cloudflare D1 database `facebook-ai-auto-poster` has been created in APAC and migrations 0001–0003 have been applied. The default settings row is verified: Asia/Kolkata, 06:00 anchor, 6 posts, 4-hour interval, region IN, automatic publishing OFF.
-- Cloudflare R2 is not enabled on the connected account yet. The Cloudflare API returned the account-level instruction to enable R2 in the Cloudflare Dashboard. Until then, the configured bucket cannot be created and generated images cannot be stored.
-- The Worker has not been deployed. Production secrets still need to be set: `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, and the exact `META_REDIRECT_URI`.
+- Media storage has been switched from Cloudflare R2 to Supabase Storage. The Supabase project, private bucket and Worker secrets still need to be configured.
+- The Worker has not been deployed. Production secrets still need to be set: `ADMIN_PASSWORD`, `SESSION_SECRET`, `META_APP_ID`, `META_APP_SECRET`, the exact `META_REDIRECT_URI`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY`.
 - GitHub Actions now runs strict TypeScript validation on pushes and pull requests.
+\n## Supabase Storage setup\n- Create a Supabase project and a **private** bucket named `fb-auto-poster-media` (or set `SUPABASE_BUCKET` to another bucket name).\n- Configure Worker secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY`; set `SUPABASE_BUCKET` as a Worker variable if using a different bucket name. Use a server-only Supabase secret key; never expose it in browser code or commit it.\n- Generated images are uploaded through the Supabase Storage REST API. The Worker can retrieve private objects server-side for future Meta photo publishing.\n- Supabase free-plan storage and egress quotas apply; monitor usage and avoid enabling paid upgrades without reviewing costs. See [Supabase Storage uploads](https://supabase.com/docs/guides/storage/uploads/standard-uploads) and [private bucket access](https://supabase.com/docs/guides/storage/buckets/fundamentals).\n
