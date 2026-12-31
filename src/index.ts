@@ -1,5 +1,5 @@
 export interface Env {
- DB:D1Database; MEDIA:R2Bucket; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
+ DB:D1Database; MEDIA?:R2Bucket; AI?:{run(model:string,input:{prompt:string;steps?:number}):Promise<{image?:string}>}; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
  META_APP_ID?:string; META_APP_SECRET?:string; META_REDIRECT_URI?:string; META_GRAPH_VERSION?:string;
  TREND_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_API_KEY?:string; IMAGE_PROVIDER_BASE_URL?:string;
  SESSION_SECRET?:string; ADMIN_PASSWORD?:string;
@@ -48,6 +48,8 @@ export default {
   if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
   if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends().catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
   if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
+  if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
+  if(path==="/api/images/generate"&&request.method==="POST")return generateImage(request,env);
   if(path==="/api/pages/select"&&request.method==="POST"){
    const body=await request.json() as {page_id?:string};if(!body.page_id)return json({error:"page_id is required"},400);
    const page=await env.DB.prepare("SELECT id FROM facebook_pages WHERE id=?").bind(body.page_id).first();if(!page)return json({error:"Page not found"},404);
@@ -114,3 +116,22 @@ async function processDuePosts(env:Env){const settings=await env.DB.prepare("SEL
 function localDateParts(date:Date,timeZone:string){const parts=new Intl.DateTimeFormat("en-CA",{timeZone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(date);const out:any={};for(const p of parts)if(p.type!=="literal")out[p.type]=Number(p.value);return out;}
 function localDateTimeToUtc(year:number,month:number,day:number,hour:number,minute:number,timeZone:string){const desired=Date.UTC(year,month-1,day,hour,minute,0);let guess=desired;for(let i=0;i<4;i++){const p=localDateParts(new Date(guess),timeZone);const observed=Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,0);const delta=desired-observed;if(!delta)break;guess+=delta;}return new Date(guess);}
 function nextScheduleSlots(now:Date,timeZone:string,anchor:string,intervalHours:number,count:number){if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(anchor)||!Number.isInteger(intervalHours)||intervalHours<1||intervalHours>24||!Number.isInteger(count)||count<1||count>24)throw new Error("Invalid schedule configuration");const [hour,minute]=anchor.split(":").map(Number),today=localDateParts(now,timeZone),base=Date.UTC(today.year,today.month-1,today.day),candidates:string[]=[];for(let day=-1;day<=3;day++){const d=new Date(base+day*86400000);for(let n=0;n<count;n++){const slot=localDateTimeToUtc(d.getUTCFullYear(),d.getUTCMonth()+1,d.getUTCDate(),hour,minute,timeZone);const scheduled=new Date(slot.getTime()+n*intervalHours*3600000);if(scheduled.getTime()>now.getTime())candidates.push(scheduled.toISOString());}}return [...new Set(candidates)].sort().slice(0,count);}
+
+async function generateImage(request:Request,env:Env):Promise<Response>{
+ if(!env.AI)return json({error:"Workers AI binding is not configured"},503);
+ if(!env.MEDIA)return json({error:"R2 media bucket is not enabled or bound yet"},503);
+ const body=await request.json().catch(()=>({})) as {prompt?:string};
+ const prompt=String(body.prompt||"").trim();if(prompt.length<12||prompt.length>1800)return json({error:"Prompt must be between 12 and 1800 characters"},400);
+ try{
+  const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
+  if(!generated.image)throw new Error("Image model returned no image payload");
+  const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+  if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
+  const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+  const duplicate=await env.DB.prepare("SELECT id FROM media_assets WHERE sha256=?").bind(hash).first<{id:string}>();if(duplicate)return json({ok:true,duplicate:true,id:duplicate.id,sha256:hash});
+  const id=crypto.randomUUID(),key="generated/"+id+".jpg";
+  await env.MEDIA.put(key,bytes,{httpMetadata:{contentType:"image/jpeg"},customMetadata:{model:"@cf/black-forest-labs/flux-1-schnell",sha256:hash}});
+  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",bytes.byteLength,hash).run();
+  return json({ok:true,id,object_key:key,model:"@cf/black-forest-labs/flux-1-schnell",byte_size:bytes.byteLength,sha256:hash},201);
+ }catch(error){return json({error:error instanceof Error?error.message:"Image generation failed"},502);}
+}
