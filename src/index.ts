@@ -142,7 +142,7 @@ async function downloadSupabaseObject(env:Env,path:string){
  if(!response.ok)throw new Error("Supabase Storage download failed ("+response.status+")");
  return new Uint8Array(await response.arrayBuffer());
 }
-async function generateDraftQueue(request:Request,env:Env):Promise<Response>{
+async function generateDraftQueue(request:Request,env:Env):Promise<Response>{try{return await generateDraftQueueUnsafe(request,env);}catch(error){return json({error:error instanceof Error?error.message:"Draft generation failed"},502);}}\nasync function generateDraftQueueUnsafe(request:Request,env:Env):Promise<Response>{
  if(!env.AI)return json({error:"Workers AI is not configured"},503);
  if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured"},503);
  const active=await env.DB.prepare("SELECT id FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string}>();
@@ -158,7 +158,7 @@ async function generateDraftQueue(request:Request,env:Env):Promise<Response>{
  if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
  const feed=await fetchGoogleTrends(),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
- const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())).map((x:any)=>({...x,score:trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
+ const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
  const created:any[]=[];
  for(let i=0;i<Math.min(available.length,candidates.length);i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
@@ -179,7 +179,7 @@ async function generateDraftQueue(request:Request,env:Env):Promise<Response>{
  }
  return json({ok:true,created:created.length,posts:created,remaining_candidates:candidates.length-created.length},201);
 }
-function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
+function isSensitiveTrend(topic:string){return /\\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|war|hostage|child abuse)\\b/i.test(topic);}\nfunction trendScore(item:{topic:string;traffic?:string;published_at?:string}){
  const traffic=Number(String(item.traffic||"").replace(/[^0-9]/g,""))||0;
  const magnitude=traffic>0?Math.min(40,Math.log10(traffic+1)*8):5;
  const age=item.published_at?Math.max(0,24-(Date.now()-new Date(item.published_at).getTime())/3600000):8;
