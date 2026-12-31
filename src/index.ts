@@ -49,7 +49,8 @@ export default {
   if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
   if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends().catch(()=>({ok:false,source:"Google Trends RSS",trends:[]})));
   if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
-  if(path==="/api/queue/generate"&&request.method==="POST")return generateDraftQueue(request,env);\n  if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
+  if(path==="/api/queue/generate"&&request.method==="POST")return generateDraftQueue(request,env);
+  if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
   if(path==="/api/images/generate"&&request.method==="POST")return generateImage(request,env);
   if(path==="/api/pages/select"&&request.method==="POST"){
    const body=await request.json() as {page_id?:string};if(!body.page_id)return json({error:"page_id is required"},400);
@@ -168,8 +169,9 @@ async function generateDraftQueue(request:Request,env:Env):Promise<Response>{
   const caption=String(content.caption||"").trim(),imagePrompt=String(content.image_prompt||"").trim();
   if(!caption||caption.length>700||imagePrompt.length<20||imagePrompt.length>700)throw new Error("AI returned an invalid caption or image brief for "+trend.topic);
   const image=await generateImageBytes(env,imagePrompt);
-  const hash=image.hash,key="generated/"+crypto.randomUUID()+".jpg";
-  await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
+  const hash=image.hash,existingAsset=await env.DB.prepare("SELECT object_key FROM media_assets WHERE sha256=?").bind(hash).first<{object_key:string}>();
+  const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".jpg";
+  if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
   await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"IN",trend.score).run();
   if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
   await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,'draft')").bind(postId,active.id,topicId,caption,key,hash,available[i]).run();
