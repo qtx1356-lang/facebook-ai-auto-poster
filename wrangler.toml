@@ -11,10 +11,6 @@ database_name = "facebook-ai-auto-poster"
 database_id = "4c842ddf-128c-4949-884c-4aff7a3edc6c"
 migrations_dir = "migrations"
 
-[[r2_buckets]]
-binding = "MEDIA"
-bucket_name = "facebook-ai-auto-poster-media"
-
 [vars]
 APP_TIMEZONE = "Asia/Kolkata"
 POSTS_PER_DAY = "6"
