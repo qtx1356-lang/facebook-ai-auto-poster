@@ -23,7 +23,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 - Trend-source research and compliance policy in `docs/TREND_PIPELINE.md`.
 
 ## Not production-ready yet
-Facebook Page publishing, automatic scheduled queue replenishment, reconciliation for ambiguous network outcomes, full integration tests, live Meta credentials testing, ambiguous-outcome reconciliation tooling, full integration tests and final Cloudflare deployment remain to be completed. Do not set `auto_publish=1` until these are complete and tested. Never commit secrets.
+The guarded Meta Page Photos publisher and admin draft-approval flow are implemented but have not been exercised against a live Page. Automatic scheduled queue replenishment, an admin reconciliation workflow for ambiguous outcomes, integration tests, live Meta credentials testing, and final Cloudflare deployment remain. Automatic publishing stays OFF; do not set `auto_publish=1` until live tests and recovery checks pass. Never commit secrets.
 
 ## Local development
 Install Wrangler, create the D1 database, apply migrations 0001–0003, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
