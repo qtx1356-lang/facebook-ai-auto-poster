@@ -431,7 +431,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const settings=await env.DB.prepare("SELECT timezone,schedule_anchor,interval_hours,posts_per_day FROM settings WHERE id=1").first<{timezone:string;schedule_anchor:string;interval_hours:number;posts_per_day:number}>();
  if(!settings)return json({error:"Schedule settings are missing"},503);
  const slots=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
- const existing=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE scheduled_at>=? ORDER BY scheduled_at").bind(new Date().toISOString()).all<{scheduled_at:string}>();
+ const existing=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE scheduled_at>=? AND status!='cancelled' ORDER BY scheduled_at").bind(new Date().toISOString()).all<{scheduled_at:string}>();
  const occupied=new Set(existing.results.map(x=>x.scheduled_at));
  const available=slots.filter(x=>!occupied.has(x)).slice(0,count);
  if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
