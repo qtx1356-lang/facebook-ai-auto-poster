@@ -396,12 +396,11 @@ async function processDuePosts(env:Env){
  // Enforce the global spacing even for retries or manually queued overdue posts.
  const last=await env.DB.prepare("SELECT published_at FROM posts WHERE status='published' AND published_at IS NOT NULL ORDER BY published_at DESC LIMIT 1").first<{published_at:string}>();
  if(last&&now.getTime()-new Date(last.published_at).getTime()<settings.interval_hours*60*60*1000)return;
- // TrendSpark is configured for India time. Count today's successful posts in
- // Asia/Kolkata so retries cannot exceed the configured daily publishing cap.
- if(settings.timezone==="Asia/Kolkata"){
-  const today=await env.DB.prepare("SELECT COUNT(*) AS total FROM posts WHERE status='published' AND published_at IS NOT NULL AND date(published_at,'+5 hours 30 minutes')=date('now','+5 hours 30 minutes')").first<{total:number}>();
-  if((today?.total||0)>=settings.posts_per_day)return;
- }
+ // Enforce the cap over a rolling 24-hour window. This keeps 12 posts spaced
+ // two hours apart even when the schedule crosses midnight in the Page timezone.
+ const rollingWindowStart=new Date(now.getTime()-24*60*60*1000).toISOString();
+ const recent=await env.DB.prepare("SELECT COUNT(*) AS total FROM posts WHERE status='published' AND published_at IS NOT NULL AND published_at>=?").bind(rollingWindowStart).first<{total:number}>();
+ if((recent?.total||0)>=settings.posts_per_day)return;
  // Publish at most one due post per cron tick. If the Worker was delayed and
  // several slots are overdue, this prevents a catch-up burst that would break
  // the configured spacing between Facebook posts.
@@ -481,7 +480,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const active=await env.DB.prepare("SELECT id FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string}>();
  if(!active)return json({error:"Connect a Facebook Page and select it before creating drafts"},409);
  const body=await request.json().catch(()=>({})) as {count?:number};
- const count=Math.max(1,Math.min(6,Math.floor(Number(body.count)||1)));
+ const count=Math.max(1,Math.min(12,Math.floor(Number(body.count)||1)));
  const settings=await env.DB.prepare("SELECT timezone,schedule_anchor,interval_hours,posts_per_day FROM settings WHERE id=1").first<{timezone:string;schedule_anchor:string;interval_hours:number;posts_per_day:number}>();
  if(!settings)return json({error:"Schedule settings are missing"},503);
  const slots=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
@@ -492,21 +491,41 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const feed=await fetchGoogleTrends(env),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
  const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:Number(x.international_score)||trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
- const targetCountries=[{code:"US",name:"United States",spelling:"US English",currency:"USD",units:"US customary where useful"},{code:"GB",name:"United Kingdom",spelling:"British English",currency:"GBP",units:"metric with UK conventions"},{code:"CA",name:"Canada",spelling:"Canadian English",currency:"CAD",units:"metric with Canadian conventions"},{code:"AU",name:"Australia",spelling:"Australian English",currency:"AUD",units:"metric with Australian conventions"},{code:"NZ",name:"New Zealand",spelling:"New Zealand English",currency:"NZD",units:"metric with New Zealand conventions"}];
- const countryHistory=await env.DB.prepare("SELECT region,COUNT(*) AS total FROM trend_topics WHERE region IN ('US','GB','CA','AU','NZ') AND discovered_at>=datetime('now','-30 days') GROUP BY region").all<{region:string;total:number}>();
+ const targetCountries=[
+  {code:"US",tier:1,name:"United States",language:"English",spelling:"US English",currency:"USD",units:"US customary units where useful"},
+  {code:"GB",tier:1,name:"United Kingdom",language:"English",spelling:"British English",currency:"GBP",units:"metric with UK conventions"},
+  {code:"CA",tier:1,name:"Canada",language:"English",spelling:"Canadian English",currency:"CAD",units:"metric with Canadian conventions"},
+  {code:"AU",tier:1,name:"Australia",language:"English",spelling:"Australian English",currency:"AUD",units:"metric with Australian conventions"},
+  {code:"NZ",tier:1,name:"New Zealand",language:"English",spelling:"New Zealand English",currency:"NZD",units:"metric with New Zealand conventions"},
+  {code:"DE",tier:2,name:"Germany",language:"German",spelling:"German as used in Germany",currency:"EUR",units:"metric"},
+  {code:"FR",tier:2,name:"France",language:"French",spelling:"French as used in France",currency:"EUR",units:"metric"},
+  {code:"JP",tier:2,name:"Japan",language:"Japanese",spelling:"Japanese as used in Japan",currency:"JPY",units:"metric"},
+  {code:"KR",tier:2,name:"South Korea",language:"Korean",spelling:"Korean as used in South Korea",currency:"KRW",units:"metric"},
+  {code:"SG",tier:2,name:"Singapore",language:"English",spelling:"Singapore English",currency:"SGD",units:"metric"},
+  {code:"BR",tier:2,name:"Brazil",language:"Brazilian Portuguese",spelling:"Brazilian Portuguese",currency:"BRL",units:"metric"},
+  {code:"ZA",tier:2,name:"South Africa",language:"English",spelling:"South African English",currency:"ZAR",units:"metric"}
+ ];
+ const countryCodes=targetCountries.map(x=>"'"+x.code+"'").join(",");
+ const countryHistory=await env.DB.prepare("SELECT region,COUNT(*) AS total FROM trend_topics WHERE region IN ("+countryCodes+") AND discovered_at>=datetime('now','-30 days') GROUP BY region").all<{region:string;total:number}>();
  const countryCounts=new Map(targetCountries.map(x=>[x.code,0]));for(const row of countryHistory.results)countryCounts.set(row.region,Number(row.total)||0);
- const latestCountry=await env.DB.prepare("SELECT region FROM trend_topics WHERE region IN ('US','GB','CA','AU','NZ') ORDER BY discovered_at DESC LIMIT 1").first<{region:string}>();
+ const latestCountry=await env.DB.prepare("SELECT region FROM trend_topics WHERE region IN ("+countryCodes+") ORDER BY discovered_at DESC LIMIT 1").first<{region:string}>();
  let rotationStart=Math.max(0,targetCountries.findIndex(x=>x.code===latestCountry?.region)+1);
- // Assign only markets that have eligible, unused trends. This prevents one country
- // with no fresh topics from blocking the entire queue replenishment run.
+ let tier1Count=targetCountries.filter(x=>x.tier===1).reduce((sum,x)=>sum+(countryCounts.get(x.code)||0),0);
+ let tier2Count=targetCountries.filter(x=>x.tier===2).reduce((sum,x)=>sum+(countryCounts.get(x.code)||0),0);
+ // Keep an approximately 2:1 Tier-1/Tier-2 mix over the rolling 30-day history.
+ // Plan only from markets with eligible unused trends, so a quiet country cannot stall replenishment.
  const marketCandidates=targetCountries.map(market=>({market,trends:candidates.filter((trend:any)=>(trend.regions||[]).includes(market.code))}));
  const planned:Array<{market:typeof targetCountries[number];trend:any}>=[];
  while(planned.length<available.length){
-  const eligible=marketCandidates.filter(x=>x.trends.length>0).map(x=>({ ...x,index:targetCountries.findIndex(m=>m.code===x.market.code),count:countryCounts.get(x.market.code)||0,turn:(targetCountries.findIndex(m=>m.code===x.market.code)-rotationStart+targetCountries.length)%targetCountries.length})).sort((a,b)=>a.count-b.count||a.turn-b.turn);
+  const desiredTier=tier1Count<2*(tier2Count+1)?1:2;
+  let eligibleMarkets=marketCandidates.filter(x=>x.market.tier===desiredTier&&x.trends.length>0);
+  if(!eligibleMarkets.length)eligibleMarkets=marketCandidates.filter(x=>x.market.tier!==desiredTier&&x.trends.length>0);
+  const eligible=eligibleMarkets.map(x=>({ ...x,index:targetCountries.findIndex(m=>m.code===x.market.code),count:countryCounts.get(x.market.code)||0,turn:(targetCountries.findIndex(m=>m.code===x.market.code)-rotationStart+targetCountries.length)%targetCountries.length})).sort((a,b)=>a.count-b.count||a.turn-b.turn);
   if(!eligible.length)break;
   const chosen=eligible[0],trend=chosen.trends.shift()!;
   planned.push({market:chosen.market,trend});
   countryCounts.set(chosen.market.code,chosen.count+1);
+  if(chosen.market.tier===1)tier1Count++;else tier2Count++;
   rotationStart=(chosen.index+1)%targetCountries.length;
  }
  const created:any[]=[];
@@ -514,7 +533,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  for(let i=0;i<planned.length&&created.length<available.length;i++){
   const {market,trend}=planned[i],targetCountry=market.code;
   const topicId=crypto.randomUUID(),postId=crypto.randomUUID();
-  const prompt="Create a value-first Facebook post primarily for people in "+market.name+" (target market "+market.code+"). Localize genuinely: use "+market.spelling+", local everyday examples and references where relevant, "+market.units+", and "+market.currency+" only when money is relevant. Never force a local reference or invent a currency conversion. Topic: "+trend.topic+". This topic appeared in Google Trends for these markets: "+(trend.regions||[]).join(", ")+". Treat this as a search signal, not proof of broad popularity. Make the post useful, accurate and enjoyable for the target market. Do not invent statistics, quotes, dates, causes, predictions, medical/financial/legal advice, or breaking-news details. Use only well-established context you can state confidently; if the trend is ambiguous or too recent to explain safely, give a clearly framed context question or a timeless practical takeaway rather than guessing. Return JSON only with string keys caption, image_headline, image_takeaway, image_prompt. caption: 300–500 characters; open with a natural curiosity hook, explain one accurate and useful point in plain English, add a practical implication or surprising context, then end with one genuine discussion question; max two relevant hashtags; no engagement bait, 'comment YES', fake urgency, or unsupported claims. image_headline: 4–8 punchy English words, ideally under 45 characters, accurate and curiosity-led. image_takeaway: one concrete useful insight in 5–10 words, under 65 characters, understandable without the caption; avoid vague slogans. image_prompt: under 450 characters; original colourful editorial cartoon / polished 3D illustration that visually explains the idea with one expressive focal scene, a clever visual metaphor, a little humour or emotional warmth, strong contrast and uncluttered composition. Show the actual concept, not a generic globe/phone/robot unless relevant. No embedded text, letters, logos, celebrities, copyrighted characters, misleading imagery, or real-person likenesses. No placeholders.";
+  const prompt="Create a value-first Facebook post primarily for people in "+market.name+" (target market "+market.code+", Tier "+market.tier+"). Write the caption naturally in "+market.language+" and localize genuinely using "+market.spelling+", local everyday examples and references where relevant, "+market.units+", and "+market.currency+" only when money is relevant. Never force a local reference or invent a currency conversion. Keep image_headline and image_takeaway in concise, clear English because the artwork typography uses a Latin font. Topic: "+trend.topic+". This topic appeared in Google Trends for these markets: "+(trend.regions||[]).join(", ")+". Treat this as a search signal, not proof of broad popularity. Make the post useful, accurate and enjoyable for the target market. Do not invent statistics, quotes, dates, causes, predictions, medical/financial/legal advice, or breaking-news details. Use only well-established context you can state confidently; if the trend is ambiguous or too recent to explain safely, give a clearly framed context question or a timeless practical takeaway rather than guessing. Return JSON only with string keys caption, image_headline, image_takeaway, image_prompt. caption: 180–350 characters in the target language; open with a natural curiosity hook, explain one accurate and useful point, add a practical implication or surprising context, then end with one genuine discussion question; max two relevant hashtags; no engagement bait, fake urgency, or unsupported claims. image_headline: 4–8 punchy English words, ideally under 45 characters, accurate and curiosity-led. image_takeaway: one concrete useful insight in 5–10 English words, under 65 characters, understandable without the caption; avoid vague slogans. image_prompt: under 450 characters; original colourful editorial cartoon / polished 3D illustration that visually explains the idea with one expressive focal scene, a clever visual metaphor, a little humour or emotional warmth, strong contrast and uncluttered composition. Show the actual concept, not a generic globe/phone/robot unless relevant. No embedded text, letters, logos, celebrities, copyrighted characters, misleading imagery, or real-person likenesses. No placeholders.";
   let caption="",imageHeadline="",imageTakeaway="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
   for(let attempt=0;attempt<2&&!caption;attempt++){
    try{
@@ -559,7 +578,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
   if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt+" | headline: "+imageHeadline+" | takeaway: "+imageTakeaway,"@cf/black-forest-labs/flux-1-schnell","image/png",image.bytes.byteLength,hash).run();
   const postStatus=autoQueue?"queued":"draft";
   await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,?)").bind(postId,active.id,topicId,caption,key,hash,available[created.length],postStatus).run();
-  if(autoQueue)await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,?,?)").bind(postId,usedCaptionFallback?"auto_queued_fallback":"auto_queued",usedCaptionFallback?"Safe neutral caption fallback used because the caption model returned an invalid response":"Generated from the selected Tier-1 country market by the scheduled automation").run();
+  if(autoQueue)await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,?,?)").bind(postId,usedCaptionFallback?"auto_queued_fallback":"auto_queued",usedCaptionFallback?"Safe neutral caption fallback used because the caption model returned an invalid response":"Generated from the selected Tier-"+market.tier+" country market ("+market.code+") by the scheduled automation").run();
   created.push({id:postId,topic:trend.topic,scheduled_at:available[created.length],status:postStatus});
  }
  if(autoQueue&&created.length===0&&lastImageError)throw new Error("Image generation failed for all available replacement trends: "+(lastImageError instanceof Error?lastImageError.message:"unknown image error"));
