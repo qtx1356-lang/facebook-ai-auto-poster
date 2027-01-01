@@ -1,5 +1,6 @@
 import { nextScheduleSlots } from "./schedule.js";
 import { composeSocialImage } from "./social-image.js";
+import { deriveImageCopy } from "./social-image-layout.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
