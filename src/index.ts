@@ -433,7 +433,7 @@ async function publishQueuedPost(env:Env,id:string){
    await env.DB.prepare("UPDATE media_assets SET mime_type='image/png',byte_size=?,sha256=?,prompt=? WHERE object_key=?").bind(composed.byteLength,hash,(post.image_prompt||"Legacy image")+" | headline: "+headline+" | takeaway: "+takeaway,post.image_key).run();
    await env.DB.prepare("UPDATE posts SET image_hash=? WHERE id=?").bind(hash,id).run();
    await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'image_text_overlay_added',?)").bind(id,"Added visible headline and takeaway to the legacy image before Facebook publishing.").run();
-   bytes=composed;
+   bytes=new Uint8Array(composed);
    mimeType="image/png";
   }
   const form=new FormData();
