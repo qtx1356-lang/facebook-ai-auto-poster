@@ -5,8 +5,9 @@ Standalone cloud app for trend-informed AI images and publishing six image posts
 ## Product rules
 - Six posts daily, four hours apart; configurable anchor time, default 06:00 Asia/Kolkata (06:00, 10:00, 14:00, 18:00, 22:00, 02:00).
 - Trend discovery informs topics; virality is never guaranteed and protected creative work is not copied.
-- Original AI-generated captions and colorful editorial-cartoon / polished 3D images.
-- Every generated image receives a deterministic, readable headline overlay and a subtle TrendSpark brand mark before storage and Facebook publishing.
+- Value-first international posts: one useful explanation, a practical implication and a genuine discussion question; no fabricated statistics or engagement bait. Automatic queueing skips trends when copy fails validation instead of publishing low-value filler.
+- Original colourful editorial-cartoon / polished 3D illustrations that explain the topic with a clear visual metaphor.
+- Every image carries a short curiosity-led headline plus a concrete “Why it matters” takeaway and TrendSpark branding.
 - Official Meta Graph API Page publishing.
 - Server-side scheduler; no device needs to stay online.
 - Safe retries and duplicate prevention; publishing stays fail-closed until setup is complete.

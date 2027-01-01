@@ -152,7 +152,7 @@ async function testPublish(_request:Request,env:Env):Promise<Response>{
   if(!env.AI||!supabaseStorageConfig(env))return json({error:"Image generation or Supabase Storage is not configured"},503);
   const caption="TrendSpark connection test: Our Facebook publishing connection is working. Thanks for following TrendSpark!";
   const prompt="Create a polished square editorial cartoon / 3D-style social media announcement illustration for a new global trend page. Use a lively abstract upward-trending line, a friendly spark character, modern deep-blue and warm-yellow palette, clean professional composition. No text, letters, logos, or watermark.";
-  const image=await generateImageBytes(env,prompt,"TRENDSPARK CONNECTION TEST");
+  const image=await generateImageBytes(env,prompt,"Your Page Is Ready To Share","A reliable connection keeps publishing on track");
   const key="generated/"+crypto.randomUUID()+".png";
   await uploadSupabaseObject(env,key,image.bytes,"image/png");
   await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,prompt+" | headline: TRENDSPARK CONNECTION TEST","@cf/black-forest-labs/flux-1-schnell","image/png",image.bytes.byteLength,image.hash).run();
@@ -445,36 +445,41 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  let lastImageError:unknown=null;
  for(let i=0;i<candidates.length&&created.length<available.length;i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
-  const prompt="Create Facebook post content for an international audience. Topic: "+trend.topic+". Markets: "+(trend.regions||[]).join(", ")+". Do not invent facts or assume uncertain context; if unclear, use a neutral curiosity-led angle. Return JSON only with string keys caption, image_headline, image_prompt. caption: natural engaging post text under 220 characters, at most two relevant hashtags. image_headline: 5 to 10 punchy English words, ideally under 55 characters, accurate to the topic, suitable for large text overlay. image_prompt: under 300 characters, a colorful original editorial cartoon or polished 3D illustration, expressive visual storytelling, clear subject, strong composition, suitable for a global social feed; no text, letters, logos, celebrities, copyrighted characters, or real-person likenesses. No placeholders.";
-  let caption="",imageHeadline="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
+  const prompt="Create a value-first Facebook post for an international audience. Topic: "+trend.topic+". Trending markets: "+(trend.regions||[]).join(", ")+". The audience should learn one useful thing and enjoy the visual. Do not invent statistics, quotes, dates, causes, predictions, medical/financial/legal advice, or breaking-news details. Use only well-established context you can state confidently; if the trend is ambiguous or too recent to explain safely, give a clearly framed context question or a timeless practical takeaway rather than guessing. Return JSON only with string keys caption, image_headline, image_takeaway, image_prompt. caption: 300–500 characters; open with a natural curiosity hook, explain one accurate and useful point in plain English, add a practical implication or surprising context, then end with one genuine discussion question; max two relevant hashtags; no engagement bait, 'comment YES', fake urgency, or unsupported claims. image_headline: 4–8 punchy English words, ideally under 45 characters, accurate and curiosity-led. image_takeaway: one concrete useful insight in 5–10 words, under 65 characters, understandable without the caption; avoid vague slogans. image_prompt: under 450 characters; original colourful editorial cartoon / polished 3D illustration that visually explains the idea with one expressive focal scene, a clever visual metaphor, a little humour or emotional warmth, strong contrast and uncluttered composition. Show the actual concept, not a generic globe/phone/robot unless relevant. No embedded text, letters, logos, celebrities, copyrighted characters, misleading imagery, or real-person likenesses. No placeholders.";
+  let caption="",imageHeadline="",imageTakeaway="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
   for(let attempt=0;attempt<2&&!caption;attempt++){
    try{
     const generated=await env.AI.run("@cf/zai-org/glm-4.7-flash",{prompt,max_tokens:320,temperature:0.1,response_format:{type:"json_object"},chat_template_kwargs:{enable_thinking:false}} as any) as {response?:string;text?:string;choices?:Array<{text?:string}>};
     const rawText=String(generated.response||generated.text||generated.choices?.[0]?.text||"").trim();
     const jsonStart=rawText.indexOf("{"),jsonEnd=rawText.lastIndexOf("}");
     if(jsonStart<0||jsonEnd<=jsonStart)throw new Error("Caption model returned no JSON object");
-    const content=JSON.parse(rawText.slice(jsonStart,jsonEnd+1)) as {caption?:string;image_headline?:string;image_prompt?:string};
+    const content=JSON.parse(rawText.slice(jsonStart,jsonEnd+1)) as {caption?:string;image_headline?:string;image_takeaway?:string;image_prompt?:string};
     const nextCaption=String(content.caption||"").trim();
     const nextHeadline=String(content.image_headline||"").trim();
+    const nextTakeaway=String(content.image_takeaway||"").trim();
     const nextImagePrompt=String(content.image_prompt||"").trim();
     const headlineWordCount=nextHeadline.split(/\s+/).filter(Boolean).length;
-    if(!nextCaption||nextCaption.length>700||nextHeadline.length<8||nextHeadline.length>90||headlineWordCount<5||headlineWordCount>10||nextImagePrompt.length<20||nextImagePrompt.length>700)throw new Error("Caption model returned invalid field lengths");
+    const takeawayWordCount=nextTakeaway.split(/\s+/).filter(Boolean).length;
+    if(!nextCaption||nextCaption.length<180||nextCaption.length>700||nextHeadline.length<8||nextHeadline.length>65||headlineWordCount<4||headlineWordCount>8||nextTakeaway.length<18||nextTakeaway.length>65||takeawayWordCount<5||takeawayWordCount>10||nextImagePrompt.length<20||nextImagePrompt.length>700)throw new Error("Caption model returned invalid value-first content lengths");
     caption=nextCaption;
     imageHeadline=nextHeadline;
+    imageTakeaway=nextTakeaway;
     imagePrompt=nextImagePrompt;
    }catch(error){lastCaptionError=error;}
   }
   if(!caption){
+   if(autoQueue){console.warn("Skipping trend because value-first copy failed validation",trend.topic,lastCaptionError);continue;}
    usedCaptionFallback=true;
    const displayTopic=trend.topic.replace(/\\s+/g," ").trim();
    caption="What stands out to you about "+displayTopic+"? Join the global conversation. #TrendingNow";
-   imageHeadline=("Why Everyone Is Talking About "+displayTopic).split(/\s+/).slice(0,10).join(" ").slice(0,70);
-   imagePrompt="A colorful original editorial cartoon or polished 3D illustration inspired by "+displayTopic+", expressive visual storytelling, bold clear composition, no text, logos, real people or copyrighted material.";
+   imageHeadline=("The Story Behind "+displayTopic).split(/\s+/).slice(0,8).join(" ").slice(0,60);
+   imageTakeaway="Understand the context before sharing the story";
+   imagePrompt="A colorful original editorial cartoon / polished 3D explainer illustration about "+displayTopic+". One clear visual metaphor, expressive character, warm humour, strong composition, no text, logos, real people or copyrighted material.";
    if(caption.length>700||imagePrompt.length>700)throw new Error("Trend topic is too long for safe fallback content: "+String(lastCaptionError||"invalid model response"));
   }
   let image:{bytes:Uint8Array;hash:string}|null=null;
   for(let imageAttempt=0;imageAttempt<2&&!image;imageAttempt++){
-   try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."),imageHeadline);}
+   try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."),imageHeadline,imageTakeaway);}
    catch(error){lastImageError=error;}
   }
   if(!image){console.warn("TrendSpark image generation failed for topic; trying the next worldwide trend",lastImageError instanceof Error?lastImageError.message:"unknown image error");continue;}
@@ -482,7 +487,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
   const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".png";
   if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/png");
   await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"GLOBAL",trend.score).run();
-  if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt+" | headline: "+imageHeadline,"@cf/black-forest-labs/flux-1-schnell","image/png",image.bytes.byteLength,hash).run();
+  if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt+" | headline: "+imageHeadline+" | takeaway: "+imageTakeaway,"@cf/black-forest-labs/flux-1-schnell","image/png",image.bytes.byteLength,hash).run();
   const postStatus=autoQueue?"queued":"draft";
   await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,?)").bind(postId,active.id,topicId,caption,key,hash,available[created.length],postStatus).run();
   if(autoQueue)await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,?,?)").bind(postId,usedCaptionFallback?"auto_queued_fallback":"auto_queued",usedCaptionFallback?"Safe neutral caption fallback used because the caption model returned an invalid response":"Generated from worldwide trends by the scheduled automation").run();
@@ -519,12 +524,12 @@ async function digestImageBytes(bytes:Uint8Array){
  new Uint8Array(buffer).set(bytes);
  return crypto.subtle.digest("SHA-256",buffer);
 }
-async function generateImageBytes(env:Env,prompt:string,headline:string){
+async function generateImageBytes(env:Env,prompt:string,headline:string,takeaway="A simple idea worth understanding and sharing"){
  const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media illustration in a colorful editorial cartoon / polished 3D storytelling style. Use expressive but non-identifiable characters or visual metaphors, vibrant yet balanced colors, a clear focal subject and uncluttered composition. Do not include any words, letters, logos, brand marks, watermarks, copyrighted characters, or identifiable real people. Visual concept: "+prompt,steps:4});
  if(!generated.image)throw new Error("Image model returned no image payload");
  const binary=atob(generated.image),baseBytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
  if(baseBytes.byteLength<1024||baseBytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
- const bytes=await composeSocialImage(baseBytes,headline);
+ const bytes=await composeSocialImage(baseBytes,headline,takeaway);
  if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Composed social image size is outside the accepted 1 KB–10 MB range");
  const digest=await digestImageBytes(bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
  return{bytes,hash};
