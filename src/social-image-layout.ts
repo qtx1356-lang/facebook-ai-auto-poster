@@ -1,7 +1,16 @@
 const SIZE = 1024;
 
-export function wrapHeadline(value: string, maxChars = 27, maxLines = 3): string[] {
-  const words = String(value || "").replace(/[\u0000-\u001f]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 10);
+export function wrapHeadline(value: string, maxChars = 30, maxLines = 2): string[] {
+  const words = String(value || "").replace(/[\\u0000-\\u001f]/g, " ").trim().split(/\\s+/).filter(Boolean).slice(0, 8);
+  return wrapWords(words, maxChars, maxLines);
+}
+
+export function wrapTakeaway(value: string, maxChars = 42, maxLines = 2): string[] {
+  const words = String(value || "").replace(/[\\u0000-\\u001f]/g, " ").trim().split(/\\s+/).filter(Boolean).slice(0, 12);
+  return wrapWords(words, maxChars, maxLines);
+}
+
+function wrapWords(words: string[], maxChars: number, maxLines: number): string[] {
   const lines: string[] = [];
   let line = "";
   for (const word of words) {
@@ -41,24 +50,29 @@ function imageMime(bytes: Uint8Array): string {
   throw new Error("AI image output is not a supported PNG or JPEG image");
 }
 
-export function createSocialImageSvg(baseImage: Uint8Array, headline: string): string {
+export function createSocialImageSvg(baseImage: Uint8Array, headline: string, takeaway = "A simple idea worth understanding and sharing"): string {
   const mime = imageMime(baseImage);
   const dataUri = "data:" + mime + ";base64," + toBase64(baseImage);
   const lines = wrapHeadline(headline);
-  if (!lines.length) throw new Error("A non-empty image headline is required");
-  const headlineSvg = lines.map((line, index) => '<text x="68" y="' + (746 + index * 78) + '" font-family="sans-serif" font-size="68" font-weight="800" fill="#ffffff" letter-spacing="-1.4">' + escapeXml(line) + "</text>").join("");
+  const takeawayLines = wrapTakeaway(takeaway);
+  if (!lines.length) throw new Error("A non-empty headline is required");
+  if (!takeawayLines.length) throw new Error("A non-empty takeaway is required");
+  const headlineSvg = lines.map((line, index) => '<text x="68" y="' + (720 + index * 68) + '" font-family="Inter, sans-serif" font-size="61" font-weight="800" fill="#ffffff" letter-spacing="-1.2">' + escapeXml(line) + "</text>").join("");
+  const takeawaySvg = takeawayLines.map((line, index) => '<text x="94" y="' + (902 + index * 38) + '" font-family="Inter, sans-serif" font-size="29" font-weight="700" fill="#ffffff">' + escapeXml(line) + "</text>").join("");
   return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="' + SIZE + '" height="' + SIZE + '" viewBox="0 0 ' + SIZE + " " + SIZE + '">' +
     '<image x="0" y="0" width="' + SIZE + '" height="' + SIZE + '" preserveAspectRatio="xMidYMid slice" href="' + dataUri + '" xlink:href="' + dataUri + '"/>' +
     '<rect x="0" y="0" width="' + SIZE + '" height="132" fill="#081226" opacity=".30"/>' +
     '<rect x="48" y="42" width="250" height="62" rx="31" fill="#ffffff" opacity=".94"/>' +
     '<path d="M82 58 L91 76 L109 81 L91 87 L82 105 L74 87 L56 81 L74 76 Z" fill="#f59e0b"/>' +
-    '<text x="126" y="83" font-family="sans-serif" font-size="27" font-weight="800" letter-spacing="1.2" fill="#10213d">TRENDSPARK</text>' +
+    '<text x="126" y="83" font-family="Inter, sans-serif" font-size="27" font-weight="800" letter-spacing="1.2" fill="#10213d">TRENDSPARK</text>' +
     '<defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#071326" stop-opacity="0"/><stop offset=".18" stop-color="#071326" stop-opacity=".62"/><stop offset="1" stop-color="#071326" stop-opacity=".97"/></linearGradient></defs>' +
-    '<rect x="0" y="520" width="' + SIZE + '" height="504" fill="url(#shade)"/>' +
-    '<rect x="68" y="650" width="112" height="7" rx="3.5" fill="#fbbf24"/>' +
-    '<text x="68" y="704" font-family="sans-serif" font-size="24" font-weight="700" letter-spacing="3" fill="#fcd34d">WHAT\'S TRENDING</text>' +
+    '<rect x="0" y="570" width="' + SIZE + '" height="454" fill="url(#shade)"/>' +
+    '<rect x="68" y="632" width="10" height="10" rx="5" fill="#fbbf24"/>' +
+    '<text x="94" y="644" font-family="Inter, sans-serif" font-size="23" font-weight="700" letter-spacing="2.5" fill="#fcd34d">QUICK EXPLAINER</text>' +
     headlineSvg +
-    '<text x="68" y="978" font-family="sans-serif" font-size="19" font-weight="600" letter-spacing="2.5" fill="#e2e8f0" opacity=".9">THE WORLD, IN A MOMENT</text>' +
+    '<rect x="68" y="838" width="888" height="112" rx="22" fill="#ffffff" opacity=".16" stroke="#ffffff" stroke-opacity=".42"/>' +
+    '<text x="94" y="875" font-family="Inter, sans-serif" font-size="17" font-weight="800" letter-spacing="2.2" fill="#fcd34d">WHY IT MATTERS</text>' +
+    takeawaySvg +
+    '<text x="68" y="990" font-family="Inter, sans-serif" font-size="17" font-weight="600" letter-spacing="2.2" fill="#e2e8f0" opacity=".9">THE WORLD, IN A MOMENT</text>' +
     "</svg>";
 }
-
