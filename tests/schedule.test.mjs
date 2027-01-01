@@ -2,24 +2,30 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { nextScheduleSlots } from "../src/schedule.ts";
 
-test("returns six upcoming India slots at four-hour intervals", () => {
-  const slots = nextScheduleSlots(new Date("2026-12-31T00:00:00.000Z"), "Asia/Kolkata", "06:00", 4, 6);
+test("returns twelve upcoming India slots at two-hour intervals", () => {
+  const slots = nextScheduleSlots(new Date("2026-12-31T00:00:00.000Z"), "Asia/Kolkata", "06:00", 2, 12);
   assert.deepEqual(slots, [
     "2026-12-31T00:30:00.000Z",
+    "2026-12-31T02:30:00.000Z",
     "2026-12-31T04:30:00.000Z",
+    "2026-12-31T06:30:00.000Z",
     "2026-12-31T08:30:00.000Z",
+    "2026-12-31T10:30:00.000Z",
     "2026-12-31T12:30:00.000Z",
+    "2026-12-31T14:30:00.000Z",
     "2026-12-31T16:30:00.000Z",
-    "2026-12-31T20:30:00.000Z"
+    "2026-12-31T18:30:00.000Z",
+    "2026-12-31T20:30:00.000Z",
+    "2026-12-31T22:30:00.000Z"
   ]);
 });
 
 test("excludes the current slot and returns only future slots", () => {
-  const slots = nextScheduleSlots(new Date("2026-12-31T04:30:00.000Z"), "Asia/Kolkata", "06:00", 4, 3);
+  const slots = nextScheduleSlots(new Date("2026-12-31T04:30:00.000Z"), "Asia/Kolkata", "06:00", 2, 3);
   assert.deepEqual(slots, [
+    "2026-12-31T06:30:00.000Z",
     "2026-12-31T08:30:00.000Z",
-    "2026-12-31T12:30:00.000Z",
-    "2026-12-31T16:30:00.000Z"
+    "2026-12-31T10:30:00.000Z"
   ]);
 });
 
@@ -34,6 +40,6 @@ test("rejects invalid schedule configuration", () => {
   for (const anchor of ["6:00", "24:00", "06:60", "not-a-time"]) {
     assert.throws(() => nextScheduleSlots(new Date("2026-12-31T00:00:00.000Z"), "Asia/Kolkata", anchor, 4, 6));
   }
-  assert.throws(() => nextScheduleSlots(new Date("2026-12-31T00:00:00.000Z"), "Not/A_Time", "06:00", 4, 6));
+  assert.throws(() => nextScheduleSlots(new Date("2026-12-31T00:00:00.000Z"), "Not/A_Time", "06:00", 2, 12));
   assert.throws(() => nextScheduleSlots(new Date("2026-12-31T00:00:00.000Z"), "UTC", "06:00", 0, 6));
 });
