@@ -445,7 +445,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  let lastImageError:unknown=null;
  for(let i=0;i<candidates.length&&created.length<available.length;i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
-  const prompt="Create Facebook post content for an international audience. Topic: "+trend.topic+". Markets: "+(trend.regions||[]).join(", ")+". Do not invent facts or assume uncertain context; if unclear, use a neutral curiosity-led angle. Return JSON only with string keys caption, image_headline, image_prompt. caption: natural engaging post text under 220 characters, at most two relevant hashtags. image_headline: 5 to 10 punchy words, ideally under 55 characters, accurate to the topic, suitable for large text overlay. image_prompt: under 300 characters, a colorful original editorial cartoon or polished 3D illustration, expressive visual storytelling, clear subject, strong composition, suitable for a global social feed; no text, letters, logos, celebrities, copyrighted characters, or real-person likenesses. No placeholders.";
+  const prompt="Create Facebook post content for an international audience. Topic: "+trend.topic+". Markets: "+(trend.regions||[]).join(", ")+". Do not invent facts or assume uncertain context; if unclear, use a neutral curiosity-led angle. Return JSON only with string keys caption, image_headline, image_prompt. caption: natural engaging post text under 220 characters, at most two relevant hashtags. image_headline: 5 to 10 punchy English words, ideally under 55 characters, accurate to the topic, suitable for large text overlay. image_prompt: under 300 characters, a colorful original editorial cartoon or polished 3D illustration, expressive visual storytelling, clear subject, strong composition, suitable for a global social feed; no text, letters, logos, celebrities, copyrighted characters, or real-person likenesses. No placeholders.";
   let caption="",imageHeadline="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
   for(let attempt=0;attempt<2&&!caption;attempt++){
    try{
@@ -457,7 +457,8 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
     const nextCaption=String(content.caption||"").trim();
     const nextHeadline=String(content.image_headline||"").trim();
     const nextImagePrompt=String(content.image_prompt||"").trim();
-    if(!nextCaption||nextCaption.length>700||nextHeadline.length<8||nextHeadline.length>90||nextImagePrompt.length<20||nextImagePrompt.length>700)throw new Error("Caption model returned invalid field lengths");
+    const headlineWordCount=nextHeadline.split(/\s+/).filter(Boolean).length;
+    if(!nextCaption||nextCaption.length>700||nextHeadline.length<8||nextHeadline.length>90||headlineWordCount<5||headlineWordCount>10||nextImagePrompt.length<20||nextImagePrompt.length>700)throw new Error("Caption model returned invalid field lengths");
     caption=nextCaption;
     imageHeadline=nextHeadline;
     imagePrompt=nextImagePrompt;
