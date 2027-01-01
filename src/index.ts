@@ -419,8 +419,9 @@ async function publishQueuedPost(env:Env,id:string){
   let bytes=await downloadSupabaseObject(env,post.image_key);
   const hasHeadline=post.image_prompt.includes(" | headline: ");
   const hasTakeaway=post.image_prompt.includes(" | takeaway: ");
+  let mimeType=post.mime_type==="image/png"?"image/png":"image/jpeg";
   if(!hasHeadline||!hasTakeaway){
-   const match=post.image_prompt.match(/ \\| headline: (.*?) \\| takeaway: (.*)$/);
+   const match=post.image_prompt.match(/ \| headline: (.*?) \| takeaway: (.*)$/);
    const fallback=deriveImageCopy(post.caption);
    const headline=match?.[1]?.trim()||fallback.headline;
    const takeaway=match?.[2]?.trim()||fallback.takeaway;
@@ -432,11 +433,11 @@ async function publishQueuedPost(env:Env,id:string){
    await env.DB.prepare("UPDATE posts SET image_hash=? WHERE id=?").bind(hash,id).run();
    await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'image_text_overlay_added',?)").bind(id,"Added visible headline and takeaway to the legacy image before Facebook publishing.").run();
    bytes=composed;
+   mimeType="image/png";
   }
   const form=new FormData();
   form.set("message",post.caption);
   form.set("access_token",token);
-  const mimeType=post.mime_type==="image/png"?"image/png":"image/jpeg";
   const extension=mimeType==="image/png"?"png":"jpg";
   form.set("source",new Blob([bytes.slice().buffer as ArrayBuffer],{type:mimeType}),"facebook-post."+extension);
   requestStarted=true;
