@@ -14,6 +14,7 @@
     "wrangler": "^4.54.0"
   },
   "dependencies": {
-    "@cf-wasm/resvg": "0.5.1"
+    "@cf-wasm/resvg": "0.5.1",
+    "@fontsource/inter": "5.2.8"
   }
 }
