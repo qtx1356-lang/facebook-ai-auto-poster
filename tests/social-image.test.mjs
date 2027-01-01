@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSocialImageSvg, wrapHeadline, wrapTakeaway } from "../src/social-image-layout.ts";
+import { createSocialImageSvg, wrapHeadline, wrapTakeaway, deriveImageCopy } from "../src/social-image-layout.ts";
 
 test("wraps image headlines and useful takeaways into readable two-line blocks", () => {
   assert.deepEqual(wrapHeadline("The World Is Watching This Major Technology Breakthrough"), [
@@ -27,3 +27,11 @@ test("rejects empty headlines and unsupported source image formats", () => {
   assert.throws(() => createSocialImageSvg(new Uint8Array([0x89,0x50,0x4e,0x47]), ""));
 });
 
+
+test("derives visible headline and takeaway copy for legacy posts", () => {
+  const copy = deriveImageCopy("A simple habit can improve your focus. Small changes are easier to maintain every day.", "Daily habits");
+  assert.match(copy.headline, /A simple habit can improve your focus/);
+  assert.match(copy.takeaway, /Small changes are easier to maintain/);
+  assert.ok(copy.headline.split(/\\s+/).length <= 8);
+  assert.ok(copy.takeaway.split(/\\s+/).length >= 5 && copy.takeaway.split(/\\s+/).length <= 10);
+});
