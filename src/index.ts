@@ -513,6 +513,11 @@ function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
  const lengthPenalty=item.topic.length>90?8:0;
  return Math.max(0,Math.round((magnitude+age-lengthPenalty)*100)/100);
 }
+async function digestImageBytes(bytes:Uint8Array){
+ const buffer=new ArrayBuffer(bytes.byteLength);
+ new Uint8Array(buffer).set(bytes);
+ return crypto.subtle.digest("SHA-256",buffer);
+}
 async function generateImageBytes(env:Env,prompt:string,headline:string){
  const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media illustration in a colorful editorial cartoon / polished 3D storytelling style. Use expressive but non-identifiable characters or visual metaphors, vibrant yet balanced colors, a clear focal subject and uncluttered composition. Do not include any words, letters, logos, brand marks, watermarks, copyrighted characters, or identifiable real people. Visual concept: "+prompt,steps:4});
  if(!generated.image)throw new Error("Image model returned no image payload");
@@ -520,7 +525,7 @@ async function generateImageBytes(env:Env,prompt:string,headline:string){
  if(baseBytes.byteLength<1024||baseBytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
  const bytes=await composeSocialImage(baseBytes,headline);
  if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Composed social image size is outside the accepted 1 KB–10 MB range");
- const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+ const digest=await digestImageBytes(bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
  return{bytes,hash};
 }
 async function generateImage(request:Request,env:Env):Promise<Response>{
@@ -536,7 +541,7 @@ async function generateImage(request:Request,env:Env):Promise<Response>{
   const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
   const duplicate=await env.DB.prepare("SELECT id FROM media_assets WHERE sha256=?").bind(hash).first<{id:string}>();if(duplicate)return json({ok:true,duplicate:true,id:duplicate.id,sha256:hash});
   const composed=await composeSocialImage(bytes,prompt.split(/\s+/).slice(0,8).join(" "));
-  const finalDigest=await crypto.subtle.digest("SHA-256",composed),finalHash=[...new Uint8Array(finalDigest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+  const finalDigest=await digestImageBytes(composed),finalHash=[...new Uint8Array(finalDigest)].map(x=>x.toString(16).padStart(2,"0")).join("");
   const id=crypto.randomUUID(),key="generated/"+id+".png";
   await uploadSupabaseObject(env,key,composed,"image/png");
   await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/png",composed.byteLength,finalHash).run();
