@@ -12,5 +12,5 @@ test("Paid Reel generation and publishing remain excluded from the free image-po
 test("The existing image-post scheduler does not depend on Reel state", () => {
   assert.match(source, /posts_per_day/);
   assert.match(source, /generateDraftQueue/);
-  assert.match(source, /publishDuePosts/);
+  assert.match(source, /processDuePosts/);
 });
