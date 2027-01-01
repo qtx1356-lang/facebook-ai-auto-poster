@@ -2,8 +2,8 @@ PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS settings (
  id INTEGER PRIMARY KEY CHECK (id=1), timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
- schedule_anchor TEXT NOT NULL DEFAULT '06:00', posts_per_day INTEGER NOT NULL DEFAULT 6 CHECK(posts_per_day=6),
- interval_hours INTEGER NOT NULL DEFAULT 4 CHECK(interval_hours=4), trend_region TEXT NOT NULL DEFAULT 'IN',
+ schedule_anchor TEXT NOT NULL DEFAULT '06:00', posts_per_day INTEGER NOT NULL DEFAULT 12 CHECK(posts_per_day=12),
+ interval_hours INTEGER NOT NULL DEFAULT 2 CHECK(interval_hours=2), trend_region TEXT NOT NULL DEFAULT 'IN',
  auto_publish INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 INSERT OR IGNORE INTO settings (id) VALUES (1);
