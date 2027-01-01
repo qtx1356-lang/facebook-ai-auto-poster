@@ -1,7 +1,5 @@
 const SIZE = 1024;
 
-const SIZE = 1024;
-
 export function wrapHeadline(value: string, maxChars = 27, maxLines = 3): string[] {
   const words = String(value || "").replace(/[\u0000-\u001f]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 10);
   const lines: string[] = [];
