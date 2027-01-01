@@ -38,7 +38,8 @@ async function createDrafts(){try{const count=Number(document.getElementById('dr
 async function generateImage(){try{const prompt=document.getElementById('imagePrompt').value;document.getElementById('imageMsg').textContent='Generating…';const r=await api('/api/images/generate',{method:'POST',body:JSON.stringify({prompt})});document.getElementById('imageMsg').textContent='Image stored in Supabase: '+r.object_key;await loadAssets()}catch(e){document.getElementById('imageMsg').textContent=e.message}}
 async function loadAssets(){try{const d=await api('/api/images');document.getElementById('assetList').textContent=d.assets.length?d.assets.length+' generated asset(s) stored. Latest: '+d.assets[0].prompt:'No generated images stored yet.'}catch{}}
 async function generateReel(){const prompt=document.getElementById('reelPrompt').value;const msg=document.getElementById('reelMsg');msg.textContent='Generating a 15-second vertical Reel preview… this may take a few minutes.';try{const d=await api('/api/reels/generate',{method:'POST',body:JSON.stringify({prompt})});msg.textContent='Reel draft saved. Preview generation may incur AI usage charges.';await loadReels()}catch(e){msg.textContent=e.message}}
-async function loadReels(){try{const d=await api('/api/reels');const rows=d.reels||[];document.getElementById('reelList').innerHTML=rows.length?rows.map(x=>'<div style="margin:14px 0;padding:12px;background:#0b1020;border-radius:10px"><b>'+escapeHtml(x.title)+'</b><p>'+escapeHtml(x.caption)+'</p><video controls playsinline preload="metadata" style="width:min(100%,280px);border-radius:10px" src="/api/reels/view?key='+encodeURIComponent(x.video_key)+'"></video><p class="muted">Status: '+escapeHtml(x.status)+' · '+new Date(x.created_at).toLocaleString()+'</p></div>').join(''):'No Reel drafts yet.'}catch(e){document.getElementById('reelList').textContent=e.message}}
+async function publishReel(id){if(!confirm('Publish this Reel to your connected Facebook Page now? This creates a public post.'))return;const msg=document.getElementById('reelMsg');msg.textContent='Uploading Reel to Facebook…';try{const d=await api('/api/reels/publish',{method:'POST',body:JSON.stringify({reel_id:id})});msg.textContent=d.message||'Facebook accepted the Reel. It is processing; live publication will be confirmed automatically.';await loadReels()}catch(e){msg.textContent=e.message;await loadReels()}}
+async function loadReels(){try{const d=await api('/api/reels');const rows=d.reels||[];document.getElementById('reelList').innerHTML=rows.length?rows.map(x=>'<div style="margin:14px 0;padding:12px;background:#0b1020;border-radius:10px"><b>'+escapeHtml(x.title)+'</b><p>'+escapeHtml(x.caption)+'</p><video controls playsinline preload="metadata" style="width:min(100%,280px);border-radius:10px" src="/api/reels/view?key='+encodeURIComponent(x.video_key)+'"></video><p class="muted">Status: '+escapeHtml(x.status)+' · '+new Date(x.created_at).toLocaleString()+'</p>'+(x.status==='draft'?'<button onclick="publishReel(&quot;'+escapeHtml(x.id)+'&quot;)">Publish now</button>':'')+(x.last_error?'<p class="muted">Issue: '+escapeHtml(x.last_error)+'</p>':'')+(x.published_at?'<p class="muted">Published: '+new Date(x.published_at).toLocaleString()+'</p>':'')+'</div>').join(''):'No Reel drafts yet.'}catch(e){document.getElementById('reelList').textContent=e.message}}
 async function loadStorage(){try{const d=await api('/api/storage/status');document.getElementById('storageStatus').textContent=d.reachable?'Supabase Storage connected · private bucket '+d.bucket:d.configured?'Supabase credentials configured, but bucket check failed (HTTP '+d.http_status+')':'Supabase Storage credentials not configured.'}catch(e){document.getElementById('storageStatus').textContent=e.message}}
 async function approvePost(id){try{await api('/api/posts/approve',{method:'POST',body:JSON.stringify({post_id:id})});await load()}catch(e){alert(e.message)}}
 async function selectPage(){try{const id=document.getElementById('pageSelect').value;if(!id)throw new Error('Choose a Page first');await api('/api/pages/select',{method:'POST',body:JSON.stringify({page_id:id})});document.getElementById('pageMsg').textContent='Active Page updated.';await load()}catch(e){document.getElementById('pageMsg').textContent=e.message}}
@@ -135,8 +136,9 @@ export default {
   if(path==="/api/images/view"&&request.method==="GET"){const key=url.searchParams.get("key")||"";if(!/^generated\/[A-Za-z0-9-]+\.(?:jpg|png)$/.test(key))return json({error:"Invalid image key"},400);try{const bytes=await downloadSupabaseObject(env,key);return new Response(bytes,{headers:{"content-type":key.endsWith(".png")?"image/png":"image/jpeg","cache-control":"private, max-age=300","x-content-type-options":"nosniff"}});}catch(error){return json({error:error instanceof Error?error.message:"Image unavailable"},404);}}
   if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
   if(path==="/api/images/generate"&&request.method==="POST")return generateImage(request,env);
-   if(path==="/api/reels"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,title,caption,video_key,status,duration_seconds,created_at FROM reel_posts ORDER BY created_at DESC LIMIT 20").all();return json({reels:results});}
+   if(path==="/api/reels"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,title,caption,video_key,status,duration_seconds,last_error,meta_video_id,published_at,created_at FROM reel_posts ORDER BY created_at DESC LIMIT 20").all();return json({reels:results});}
    if(path==="/api/reels/generate"&&request.method==="POST")return generateReelDraft(request,env);
+   if(path==="/api/reels/publish"&&request.method==="POST")return publishReelNow(request,env);
    if(path==="/api/reels/view"&&request.method==="GET"){const key=url.searchParams.get("key")||"";if(!key.startsWith("reels/")||!key.endsWith(".mp4")||key.includes(".."))return json({error:"Invalid Reel key"},400);try{const bytes=await downloadSupabaseObject(env,key);return new Response(bytes,{headers:{"content-type":"video/mp4","cache-control":"private, max-age=300","x-content-type-options":"nosniff","accept-ranges":"bytes"}});}catch(error){return json({error:error instanceof Error?error.message:"Reel unavailable"},404);}}
   if(path==="/api/pages/select"&&request.method==="POST"){
    const body=await request.json() as {page_id?:string};if(!body.page_id)return json({error:"page_id is required"},400);
@@ -146,7 +148,7 @@ export default {
   }
   return json({error:"Not found"},404);
  },
- async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{await env.DB.prepare("UPDATE auto_queue_state SET last_cron_at=CURRENT_TIMESTAMP WHERE id=1").run();}catch(error){console.error("TrendSpark cron heartbeat failed",error instanceof Error?error.message:"unknown error");}const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env)]);const failures=results.filter((result):result is PromiseRejectedResult=>result.status==="rejected").map(result=>result.reason instanceof Error?result.reason.message:"unknown scheduled task error");if(failures.length)console.error("TrendSpark scheduled task failed",failures.join("; ").slice(0,700));await env.DB.prepare("UPDATE auto_queue_state SET last_cron_error=? WHERE id=1").bind(failures.length?failures.join("; ").slice(0,700):null).run().catch(error=>console.error("TrendSpark cron status update failed",error instanceof Error?error.message:"unknown error"));})());}
+ async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{await env.DB.prepare("UPDATE auto_queue_state SET last_cron_at=CURRENT_TIMESTAMP WHERE id=1").run();}catch(error){console.error("TrendSpark cron heartbeat failed",error instanceof Error?error.message:"unknown error");}const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env),processReelStatuses(env)]);const failures=results.filter((result):result is PromiseRejectedResult=>result.status==="rejected").map(result=>result.reason instanceof Error?result.reason.message:"unknown scheduled task error");if(failures.length)console.error("TrendSpark scheduled task failed",failures.join("; ").slice(0,700));await env.DB.prepare("UPDATE auto_queue_state SET last_cron_error=? WHERE id=1").bind(failures.length?failures.join("; ").slice(0,700):null).run().catch(error=>console.error("TrendSpark cron status update failed",error instanceof Error?error.message:"unknown error"));})());}
 };
 async function testPublish(_request:Request,env:Env):Promise<Response>{
  try{
@@ -541,6 +543,71 @@ async function generateImageBytes(env:Env,prompt:string,headline:string,takeaway
  return{bytes,hash};
 }
 
+
+async function publishReelNow(request:Request,env:Env):Promise<Response>{
+ const body=await request.json().catch(()=>({})) as {reel_id?:string};
+ const id=String(body.reel_id||"").trim();
+ if(!/^[A-Za-z0-9-]{20,50}$/.test(id))return json({error:"A valid Reel ID is required"},400);
+ const claim=await env.DB.prepare("UPDATE reel_posts SET status='publishing',attempts=attempts+1,last_error=NULL WHERE id=? AND status='draft'").bind(id).run();
+ if(!claim.meta.changes)return json({error:"Reel is not an unpublished draft. It may already be publishing or may have been published."},409);
+ let metaVideoId="";
+ try{
+  if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32)throw new Error("SESSION_SECRET is not configured");
+  const reel=await env.DB.prepare("SELECT r.id,r.page_id,r.title,r.caption,r.video_key,r.byte_size,f.page_access_token_enc FROM reel_posts r JOIN facebook_pages f ON f.id=r.page_id WHERE r.id=?").bind(id).first<{id:string;page_id:string;title:string;caption:string;video_key:string;byte_size:number;page_access_token_enc:string}>();
+  if(!reel)throw new Error("Reel or connected Page token not found");
+  const token=await decryptToken(reel.page_access_token_enc,env.SESSION_SECRET);
+  const bytes=await downloadSupabaseObject(env,reel.video_key);
+  if(bytes.byteLength!==reel.byte_size||bytes.byteLength<50000||bytes.byteLength>50*1024*1024)throw new Error("Stored Reel size does not match its validated metadata");
+  if(bytes[4]!==0x66||bytes[5]!==0x74||bytes[6]!==0x79||bytes[7]!==0x70)throw new Error("Stored Reel is not a valid MP4 container");
+  const graph="https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(reel.page_id)+"/video_reels";
+  const startForm=new URLSearchParams({upload_phase:"start",access_token:token});
+  const startResponse=await fetch(graph,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:startForm});
+  const startData=await startResponse.json().catch(()=>({})) as any;
+  if(!startResponse.ok||startData.error)throw new Error("Meta Reel upload initialization failed: "+String(startData.error?.message||startResponse.status).slice(0,350));
+  metaVideoId=String(startData.video_id||"");
+  const uploadUrl=String(startData.upload_url||"");
+  if(!/^\d{5,30}$/.test(metaVideoId))throw new Error("Meta did not return a valid Reel video ID");
+  await env.DB.prepare("UPDATE reel_posts SET meta_video_id=? WHERE id=? AND status='publishing'").bind(metaVideoId,id).run();
+  const parsedUpload=new URL(uploadUrl);
+  if(parsedUpload.protocol!=="https:"||parsedUpload.hostname!=="rupload.facebook.com"||parsedUpload.username||parsedUpload.password)throw new Error("Meta returned an untrusted Reel upload URL");
+  const uploadResponse=await fetch(parsedUpload.toString(),{method:"POST",headers:{"authorization":"OAuth "+token,"offset":"0","file_size":String(bytes.byteLength),"content-type":"application/octet-stream"},body:bytes.slice().buffer as ArrayBuffer});
+  const uploadText=await uploadResponse.text().catch(()=>"");
+  if(!uploadResponse.ok)throw new Error("Meta Reel binary upload failed ("+uploadResponse.status+"): "+uploadText.slice(0,250));
+  const finishForm=new URLSearchParams({upload_phase:"finish",video_id:metaVideoId,video_state:"PUBLISHED",description:reel.caption,title:reel.title,is_ai_generated:"true",access_token:token});
+  const finishResponse=await fetch(graph,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:finishForm});
+  const finishData=await finishResponse.json().catch(()=>({})) as any;
+  if(!finishResponse.ok||finishData.error||finishData.success!==true)throw new Error("Meta Reel publish confirmation was not received: "+String(finishData.error?.message||finishResponse.status||"unknown response").slice(0,350));
+  await env.DB.prepare("UPDATE reel_posts SET status='publishing',last_error=NULL WHERE id=? AND status='publishing'").bind(id).run();
+  return json({ok:true,status:"processing",meta_video_id:metaVideoId,message:"Facebook accepted the Reel. It is processing; TrendSpark will confirm publication automatically."},202);
+ }catch(error){
+  const detail=(error instanceof Error?error.message:"Unknown Reel publishing error").slice(0,500);
+  const safeMessage=(metaVideoId?"Meta upload was started. Verify the Page before any retry. ":"Reel publishing failed. ")+detail;
+  await env.DB.prepare("UPDATE reel_posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind(safeMessage,id).run();
+  return json({ok:false,status:"failed",meta_video_id:metaVideoId||undefined,error:safeMessage},502);
+ }
+}
+async function processReelStatuses(env:Env){
+ const {results}=await env.DB.prepare("SELECT r.id,r.page_id,r.meta_video_id,f.page_access_token_enc FROM reel_posts r JOIN facebook_pages f ON f.id=r.page_id WHERE r.status='publishing' AND r.meta_video_id IS NOT NULL ORDER BY r.created_at LIMIT 10").all<{id:string;page_id:string;meta_video_id:string;page_access_token_enc:string}>();
+ if(!results.length)return;
+ if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return;
+ for(const reel of results){
+  try{
+   const token=await decryptToken(reel.page_access_token_enc,env.SESSION_SECRET);
+   const statusUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(reel.meta_video_id));
+   statusUrl.searchParams.set("fields","status");statusUrl.searchParams.set("access_token",token);
+   const data=await graphRequest(statusUrl.toString());
+   const status=data.status||{},publishing=status.publishing_phase||{},processing=status.processing_phase||{};
+   const publishState=String(publishing.publish_status||publishing.status||"").toLowerCase();
+   const videoState=String(status.video_status||"").toLowerCase();
+   if(publishState==="published"||videoState==="published"){
+    await env.DB.prepare("UPDATE reel_posts SET status='published',published_at=?,last_error=NULL WHERE id=? AND status='publishing'").bind(new Date().toISOString(),reel.id).run();
+   }else if(publishState==="error"||videoState==="error"||videoState==="upload_failed"||String(processing.status||"").toLowerCase()==="error"){
+    await env.DB.prepare("UPDATE reel_posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind("Meta reported a Reel processing or publishing error: "+JSON.stringify(status).slice(0,450),reel.id).run();
+   }
+  }catch(error){console.error("TrendSpark Reel status check failed",reel.id,error instanceof Error?error.message:"unknown error");}
+ }
+}
+
 async function generateReelDraft(request:Request,env:Env):Promise<Response>{
  if(!env.AI)return json({error:"Workers AI binding is not configured"},503);
  if(!supabaseStorageConfig(env))return json({error:"Supabase Storage is not configured"},503);
@@ -553,7 +620,7 @@ async function generateReelDraft(request:Request,env:Env):Promise<Response>{
  const caption="A quick visual explainer: "+topic+". What detail would you like to explore next? #TrendSpark";
  const prompt="Create an original 15-second vertical 9:16 animated social-media explainer about: "+topic+". Use a colourful editorial cartoon / polished 3D illustration style with expressive original characters, clear visual storytelling, a strong opening visual hook, a simple middle action that communicates the topic, and a satisfying visual ending. Keep the scene coherent and understandable to an international audience. Educational and entertaining, warm and clever, high contrast, polished motion. No on-screen text, captions, logos, watermarks, famous characters, identifiable real people, fabricated statistics, dangerous instructions, graphic violence, or misleading depictions. Do not imply factual specifics that are not established by the topic.";
  try{
-  const generated=await env.AI.run("pruna/p-video",{prompt,duration:15,resolution:"720p",fps:24,aspect_ratio:"9:16",draft:true,save_audio:false,prompt_upsampling:true});
+  const generated=await env.AI.run("pruna/p-video",{prompt,duration:15,resolution:"720p",fps:24,aspect_ratio:"9:16",draft:true,save_audio:true,prompt_upsampling:true});
   const videoUrl=String(generated?.result?.video||generated?.video||"");
   if(!videoUrl)throw new Error("Video model returned no MP4 URL");
   const parsed=new URL(videoUrl);const trustedVideoHost=["aig.cloudflare.com","cloudfront.net"].some(host=>parsed.hostname===host||parsed.hostname.endsWith("."+host));if(parsed.protocol!=="https:"||parsed.username||parsed.password||!trustedVideoHost)throw new Error("Video model returned an untrusted MP4 URL");
