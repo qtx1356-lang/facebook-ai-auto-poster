@@ -22,3 +22,8 @@ ADMIN_EMAIL = "sanjivsinha06@gmail.com"
 
 [ai]
 binding = "AI"
+
+[[rules]]
+type = "Data"
+globs = ["**/*.woff2"]
+fallthrough = true

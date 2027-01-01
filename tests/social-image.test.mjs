@@ -24,3 +24,4 @@ test("rejects empty headlines and unsupported source image formats", () => {
   assert.throws(() => createSocialImageSvg(new Uint8Array([1,2,3]), "A valid headline here"));
   assert.throws(() => createSocialImageSvg(new Uint8Array([0x89,0x50,0x4e,0x47]), ""));
 });
+
