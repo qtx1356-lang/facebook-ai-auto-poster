@@ -32,6 +32,6 @@ test("derives visible headline and takeaway copy for legacy posts", () => {
   const copy = deriveImageCopy("A simple habit can improve your focus. Small changes are easier to maintain every day.", "Daily habits");
   assert.match(copy.headline, /A simple habit can improve your focus/);
   assert.match(copy.takeaway, /Small changes are easier to maintain/);
-  assert.ok(copy.headline.split(/\\s+/).length <= 8);
-  assert.ok(copy.takeaway.split(/\\s+/).length >= 5 && copy.takeaway.split(/\\s+/).length <= 10);
+  assert.ok(copy.headline.split(/\s+/).length <= 8);
+  assert.ok(copy.takeaway.split(/\s+/).length >= 5 && copy.takeaway.split(/\s+/).length <= 10);
 });
