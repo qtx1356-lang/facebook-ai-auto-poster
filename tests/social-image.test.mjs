@@ -8,7 +8,7 @@ test("wraps image headlines into readable lines and caps at three", () => {
     "Major Technology",
     "Breakthrough"
   ]);
-  assert.equal(wrapHeadline("One two three four five six seven eight nine ten eleven").length, 3);
+  assert.equal(wrapHeadline("International technological breakthroughs create exciting opportunities for communities across continents today").length, 3);
 });
 
 test("renders a branded SVG overlay and escapes headline markup", () => {
