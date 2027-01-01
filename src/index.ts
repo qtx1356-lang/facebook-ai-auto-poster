@@ -497,13 +497,22 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const countryCounts=new Map(targetCountries.map(x=>[x.code,0]));for(const row of countryHistory.results)countryCounts.set(row.region,Number(row.total)||0);
  const latestCountry=await env.DB.prepare("SELECT region FROM trend_topics WHERE region IN ('US','GB','CA','AU','NZ') ORDER BY discovered_at DESC LIMIT 1").first<{region:string}>();
  let rotationStart=Math.max(0,targetCountries.findIndex(x=>x.code===latestCountry?.region)+1);
- const countryQueue:string[]=[];
- for(let slot=0;slot<available.length;slot++){const ordered=targetCountries.map((x,index)=>({code:x.code,index,count:countryCounts.get(x.code)||0,turn:(index-rotationStart+targetCountries.length)%targetCountries.length})).sort((a,b)=>a.count-b.count||a.turn-b.turn);const chosen=ordered[0];countryQueue.push(chosen.code);countryCounts.set(chosen.code,chosen.count+1);rotationStart=(chosen.index+1)%targetCountries.length;}
+ // Assign only markets that have eligible, unused trends. This prevents one country
+ // with no fresh topics from blocking the entire queue replenishment run.
+ const marketCandidates=targetCountries.map(market=>({market,trends:candidates.filter((trend:any)=>(trend.regions||[]).includes(market.code))}));
+ const planned:Array<{market:typeof targetCountries[number];trend:any}>=[];
+ while(planned.length<available.length){
+  const eligible=marketCandidates.filter(x=>x.trends.length>0).map(x=>({ ...x,index:targetCountries.findIndex(m=>m.code===x.market.code),count:countryCounts.get(x.market.code)||0,turn:(targetCountries.findIndex(m=>m.code===x.market.code)-rotationStart+targetCountries.length)%targetCountries.length})).sort((a,b)=>a.count-b.count||a.turn-b.turn);
+  if(!eligible.length)break;
+  const chosen=eligible[0],trend=chosen.trends.shift()!;
+  planned.push({market:chosen.market,trend});
+  countryCounts.set(chosen.market.code,chosen.count+1);
+  rotationStart=(chosen.index+1)%targetCountries.length;
+ }
  const created:any[]=[];
  let lastImageError:unknown=null;
- for(let i=0;i<candidates.length&&created.length<available.length;i++){
-  const targetCountry=countryQueue[created.length],market=targetCountries.find(x=>x.code===targetCountry)!;
-  const trend=candidates[i];if(!(trend.regions||[]).includes(targetCountry))continue;
+ for(let i=0;i<planned.length&&created.length<available.length;i++){
+  const {market,trend}=planned[i],targetCountry=market.code;
   const topicId=crypto.randomUUID(),postId=crypto.randomUUID();
   const prompt="Create a value-first Facebook post primarily for people in "+market.name+" (target market "+market.code+"). Localize genuinely: use "+market.spelling+", local everyday examples and references where relevant, "+market.units+", and "+market.currency+" only when money is relevant. Never force a local reference or invent a currency conversion. Topic: "+trend.topic+". This topic appeared in Google Trends for these markets: "+(trend.regions||[]).join(", ")+". Treat this as a search signal, not proof of broad popularity. Make the post useful, accurate and enjoyable for the target market. Do not invent statistics, quotes, dates, causes, predictions, medical/financial/legal advice, or breaking-news details. Use only well-established context you can state confidently; if the trend is ambiguous or too recent to explain safely, give a clearly framed context question or a timeless practical takeaway rather than guessing. Return JSON only with string keys caption, image_headline, image_takeaway, image_prompt. caption: 300–500 characters; open with a natural curiosity hook, explain one accurate and useful point in plain English, add a practical implication or surprising context, then end with one genuine discussion question; max two relevant hashtags; no engagement bait, 'comment YES', fake urgency, or unsupported claims. image_headline: 4–8 punchy English words, ideally under 45 characters, accurate and curiosity-led. image_takeaway: one concrete useful insight in 5–10 words, under 65 characters, understandable without the caption; avoid vague slogans. image_prompt: under 450 characters; original colourful editorial cartoon / polished 3D illustration that visually explains the idea with one expressive focal scene, a clever visual metaphor, a little humour or emotional warmth, strong contrast and uncluttered composition. Show the actual concept, not a generic globe/phone/robot unless relevant. No embedded text, letters, logos, celebrities, copyrighted characters, misleading imagery, or real-person likenesses. No placeholders.";
   let caption="",imageHeadline="",imageTakeaway="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
@@ -554,7 +563,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
   created.push({id:postId,topic:trend.topic,scheduled_at:available[created.length],status:postStatus});
  }
  if(autoQueue&&created.length===0&&lastImageError)throw new Error("Image generation failed for all available replacement trends: "+(lastImageError instanceof Error?lastImageError.message:"unknown image error"));
- return json({ok:true,created:created.length,posts:created,remaining_candidates:candidates.length-created.length},201);
+ return json({ok:true,created:created.length,posts:created,remaining_candidates:Math.max(0,candidates.length-created.length)},201);
 }
 async function replenishAutoQueue(env:Env){
  const settings=await env.DB.prepare("SELECT auto_publish FROM settings WHERE id=1").first<{auto_publish:number}>();
