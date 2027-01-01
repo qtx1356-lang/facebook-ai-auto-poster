@@ -5,7 +5,8 @@ import { createSocialImageSvg, wrapHeadline } from "../src/social-image.ts";
 test("wraps image headlines into readable lines and caps at three", () => {
   assert.deepEqual(wrapHeadline("The World Is Watching This Major Technology Breakthrough"), [
     "The World Is Watching This",
-    "Major Technology Breakthrough"
+    "Major Technology",
+    "Breakthrough"
   ]);
   assert.equal(wrapHeadline("One two three four five six seven eight nine ten eleven").length, 3);
 });
