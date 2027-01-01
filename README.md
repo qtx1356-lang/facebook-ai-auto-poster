@@ -18,7 +18,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 ## Implemented in the current scaffold
 - Passwordless email sign-in dashboard at `/` showing API, next schedule slots, mode, recent post state, connected Facebook Pages and a manual AI image test panel.
 - `GET /api/health`, `GET /api/config`, `GET /api/posts`, `GET /api/schedule/preview`.
-- Worldwide Google Trends Trending Now RSS aggregation across 12 markets (US, UK, India, Canada, Australia, Japan, Germany, France, Brazil, South Korea, Singapore, and South Africa) at `GET /api/trends`; topics are deduplicated and ranked higher when they trend in multiple markets. Feed requests use browser-compatible headers, limited concurrency, transient-error retries, detailed per-market failure reporting, and a 10-minute D1 cache.
+- Worldwide Google Trends Trending Now RSS aggregation across 12 markets (US, UK, Canada, Australia, New Zealand, Japan, Germany, France, Brazil, South Korea, Singapore, and South Africa) at `GET /api/trends`; topics are deduplicated and ranked higher when they trend in multiple markets. Feed requests use browser-compatible headers, limited concurrency, transient-error retries, detailed per-market failure reporting, and a 10-minute D1 cache.
 - Manual draft pipeline at `POST /api/queue/generate` remains available for admin-created drafts.
 - Automatic trend-to-post replenishment runs from the existing every-minute Cron Trigger only while `settings.auto_publish=1`. It creates at most one new post per invocation, uses the worldwide 12-market trend feed covering five Tier-1 and seven Tier-2 countries, generates an original caption and FLUX image, stores media privately in Supabase Storage, and inserts the post directly as `queued` at a future free schedule slot. The existing publisher remains the only component that sends posts to Facebook.
 - A D1 lease in `auto_queue_state` prevents overlapping generation runs, backs off for 15 minutes after a generation failure, and records run time, created count and the latest error. Cron heartbeat and task errors are recorded separately so missed triggers can be distinguished from failed generation.
@@ -35,11 +35,11 @@ Install Wrangler, create the D1 database, apply migrations 0001–0007, create t
 
 ## Admin access and Facebook Page connection
 - Configure `ADMIN_EMAIL`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` for the allowlisted passwordless email sign-in. Configure `SESSION_SECRET` (32+ characters) as a Worker secret. Successful sign-in issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
-- Apply migration `0002_auth_and_oauth.sql` before deploying this version.
+- Apply migrations `0002_auth_and_oauth.sql` through `0009_twelve_posts_two_hour_interval.sql` before deploying a fresh installation; existing production databases use the guarded schedule-upgrade step.
 - Configure a Meta app with Facebook Login and set the exact OAuth redirect URI to `https://YOUR-WORKER-DOMAIN/auth/facebook/callback`.
 - Set `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, and `META_GRAPH_VERSION` as secrets/vars. Request only `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts`.
 - OAuth state is single-use, expires after ten minutes, and is bound to the signed-in admin session. Page access tokens are encrypted with AES-GCM using `SESSION_SECRET`; the D1 database stores ciphertext only.
-- The dashboard can list connected Pages and choose one active Page. Publishing remains disabled.
+- The dashboard can list connected Pages and choose one active Page. The cron publisher is gated by the database `auto_publish` flag.
 - `POST /api/images/generate` invokes Workers AI FLUX.1 schnell and stores deduplicated JPEG assets in a private Supabase Storage bucket; the manual dashboard test uses an explicit button.
 
 ### Required Worker secrets and variables
@@ -59,10 +59,10 @@ Install Wrangler, create the D1 database, apply migrations 0001–0007, create t
 
 ## Infrastructure state (2026-12-31)
 - Cloudflare Worker `facebook-ai-auto-poster` is deployed and the passwordless email sign-in flow has been verified in production.
-- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC with migrations 0001–0003 applied. Production schedule target: Asia/Kolkata, 06:00 anchor, 12 posts/day, 2-hour interval, region GLOBAL. The guarded D1 schedule upgrade preserves the existing auto-publish setting and does not rewrite queued posts.
+- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC. Production schedule target: Asia/Kolkata, 06:00 anchor, 12 posts/day, 2-hour interval, region GLOBAL. The guarded D1 schedule upgrade preserves the existing auto-publish setting and does not rewrite queued posts.
 - The private Supabase Storage bucket is configured in the Worker as `fb-auto-poster-media`; verify live bucket connectivity from the dashboard before generating images.
-- Facebook Page OAuth is the next setup gate: create/configure a Meta developer app and set `META_APP_ID`, `META_APP_SECRET`, and the exact `META_REDIRECT_URI` shown in the dashboard. No Facebook Pages or posts are currently recorded in D1.
-- The production database's automatic publishing setting is controlled separately from code deployment; verify it before making operational claims.
+- Keep the Meta Page connection and publishing readiness under background checks; never expose Page tokens or OAuth secrets.
+- The production database's automatic publishing setting is preserved separately from code deployment; the scheduler obeys its D1 value.
 - GitHub Actions runs strict TypeScript validation and automated schedule tests on pushes and pull requests.
 
 ## Supabase Storage setup
