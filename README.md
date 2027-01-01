@@ -78,3 +78,12 @@ Install Wrangler, create the D1 database, apply migrations 0001–0007, create t
 - Video generation is an explicit user action only. Automatic Reel generation and Reel publishing are not enabled by this first phase; the existing six-image-post automation remains unchanged.
 - Draft-mode video generation is billable. Cloudflare currently lists P-Video 720p draft generation at USD $0.005 per second (approximately USD $0.075 for a 15-second preview), before any applicable taxes or other usage. See [Cloudflare P-Video model pricing and parameters](https://developers.cloudflare.com/ai/models/pruna/p-video/).
 - Apply migration `0007_reel_posts.sql` before deploying this feature.
+
+ 
+## Facebook Reel publishing (separate manual release)
+- Reel drafts can be published on demand from the dedicated Reel panel. This uses the Page `/{page_id}/video_reels` Graph API flow: initialize, upload MP4 bytes to Meta's returned `rupload.facebook.com` URL, then finish with `video_state=PUBLISHED`.
+- The request declares `is_ai_generated=true` because TrendSpark generates these videos with AI. Existing Page scopes `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts` are reused.
+- The Reel record is claimed once from `draft` to `publishing`; duplicate requests are rejected. If the upload has started but the result is uncertain, the record is failed for manual verification and is never retried automatically.
+- The minute cron independently polls Meta Reel status and marks a Reel `published` only after Meta reports it. This task reads and updates only `reel_posts`; the image post queue, daily limit and image publisher are unchanged.
+- Automatic Reel scheduling is not enabled in this phase. The image publishing automation does not control Reel publishing.
+- Apply migration `0008_reel_publish_state.sql` after migration 0007.
