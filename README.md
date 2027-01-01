@@ -70,3 +70,11 @@ Install Wrangler, create the D1 database, apply migrations 0001–0006, create t
 - Configure Worker secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY`; set `SUPABASE_BUCKET` as a Worker variable if using a different bucket name. Use a server-only Supabase secret key; never expose it in browser code or commit it.
 - Generated images are uploaded through the Supabase Storage REST API. The Worker can retrieve private objects server-side for future Meta photo publishing.
 - Supabase free-plan storage and egress quotas apply; monitor usage and avoid enabling paid upgrades without reviewing costs. See [Supabase Storage uploads](https://supabase.com/docs/guides/storage/uploads/standard-uploads) and [private bucket access](https://supabase.com/docs/guides/storage/buckets/fundamentals).
+
+ 
+## TrendSpark Reels (isolated preview pipeline)
+- Reel drafts are stored in a dedicated `reel_posts` table and under the private `reels/` Supabase Storage prefix. They do not read or write the image `posts` table, its schedule slots, image hashes, or photo-publishing events.
+- The authenticated dashboard can create a 15-second, 9:16, 720p draft using Cloudflare Workers AI `pruna/p-video` in draft mode and preview the MP4 from private storage.
+- Video generation is an explicit user action only. Automatic Reel generation and Reel publishing are not enabled by this first phase; the existing six-image-post automation remains unchanged.
+- Draft-mode video generation is billable. Cloudflare currently lists P-Video 720p draft generation at USD $0.005 per second (approximately USD $0.075 for a 15-second preview), before any applicable taxes or other usage. See [Cloudflare P-Video model pricing and parameters](https://developers.cloudflare.com/ai/models/pruna/p-video/).
+- Apply migration `0007_reel_posts.sql` before deploying this feature.
