@@ -15,7 +15,7 @@ test("Reels use a separate table and private storage prefix", () => {
 test("Reel generation is explicit and isolated from image schedule tables", () => {
   assert.match(source, /path==="\/api\/reels\/generate"/);
   assert.match(source, /env\.AI\.run\("pruna\/p-video"/);
-  assert.match(source, /draft:true/);
+  assert.match(source, /draft:false/);\n  assert.match(source, /save_audio:true/);
   assert.match(source, /Reels are stored separately and do not use or change the six-image-post schedule/);
   assert.doesNotMatch(migration, /ALTER TABLE posts|UPDATE posts|CREATE TRIGGER/i);
 });
