@@ -31,6 +31,17 @@ function wrapWords(words: string[], maxChars: number, maxLines: number): string[
   return lines;
 }
 
+export function deriveImageCopy(caption: string, topic = "A useful idea"): { headline: string; takeaway: string } {
+  const clean = (value: string) => String(value || "").replace(/https?:\\/\\/\\S+/g, "").replace(/#[A-Za-z0-9_-]+/g, "").replace(/[\\r\\n]+/g, " ").replace(/\\s+/g, " ").trim();
+  const sentences = clean(caption).split(/(?<=[.!?])\\s+/).filter(Boolean);
+  const first = (sentences[0] || clean(topic)).replace(/[.!?]+$/g, "").trim();
+  let headlineWords = first.split(/\\s+/).filter(Boolean);
+  if (headlineWords.length < 4) headlineWords = clean(topic).split(/\\s+/).filter(Boolean).concat(headlineWords);
+  const headline = headlineWords.slice(0, 8).join(" ").replace(/^[a-z]/, c => c.toUpperCase());
+  let takeawayWords = (sentences.slice(1).join(" ") || clean(caption).split(/\\s+/).slice(5).join(" ")).replace(/[.!?]+$/g, "").split(/\\s+/).filter(Boolean);
+  if (takeawayWords.length < 5) takeawayWords = "A useful point worth remembering and sharing".split(/\\s+/);
+  return { headline: headline || "A useful idea worth sharing", takeaway: takeawayWords.slice(0, 10).join(" ") };
+}
 function escapeXml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
