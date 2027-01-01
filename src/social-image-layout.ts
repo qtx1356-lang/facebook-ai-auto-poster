@@ -1,12 +1,12 @@
 const SIZE = 1024;
 
 export function wrapHeadline(value: string, maxChars = 30, maxLines = 2): string[] {
-  const words = String(value || "").replace(/[\\u0000-\\u001f]/g, " ").trim().split(/\\s+/).filter(Boolean).slice(0, 8);
+  const words = String(value || "").replace(/[\u0000-\u001f]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 8);
   return wrapWords(words, maxChars, maxLines);
 }
 
 export function wrapTakeaway(value: string, maxChars = 42, maxLines = 2): string[] {
-  const words = String(value || "").replace(/[\\u0000-\\u001f]/g, " ").trim().split(/\\s+/).filter(Boolean).slice(0, 12);
+  const words = String(value || "").replace(/[\u0000-\u001f]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 12);
   return wrapWords(words, maxChars, maxLines);
 }
 
