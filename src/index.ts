@@ -19,6 +19,7 @@ function dashboard(authenticated=false){return new Response(`<!doctype html><htm
 <div id="app" style="display:${authenticated?'block':'none'}"><span class="status" id="state">Checking system…</span><div class="row" style="justify-content:space-between;margin-top:14px"><h2>Overview</h2><button onclick="logout()">Sign out</button></div>
 <div class="grid"><div class="card"><div class="muted">Daily posts</div><div class="value" id="count">6</div></div><div class="card"><div class="muted">Posting interval</div><div class="value" id="interval">4 hours</div></div><div class="card"><div class="muted">Timezone</div><div class="value" id="tz">Asia/Kolkata</div></div><div class="card"><div class="muted">Publishing mode</div><div class="value" id="mode">Safe / off</div></div></div>
 <section class="card"><h2>System readiness</h2><p class="muted">Live configuration checks. Secrets are never displayed.</p><pre id="readiness" class="muted" style="white-space:pre-wrap">Checking configuration…</pre></section>
+<section class="card"><h2>Tier-1 audience audit</h2><p class="muted">Read-only Meta Graph API audit of Page details, audience countries and recent post engagement. No Page settings or posts are changed.</p><button onclick="runAudienceAudit()">Run Meta audience audit</button><pre id="audienceAudit" class="muted" style="white-space:pre-wrap;overflow-wrap:anywhere">Not run yet.</pre></section>
 <section class="card"><h2>Facebook Page</h2><div id="pageStatus" class="muted">Loading connection…</div><div class="row" style="margin-top:12px"><button onclick="connectFacebook()">Connect Facebook</button><select id="pageSelect" style="max-width:340px"><option value="">Choose a connected Page</option></select><button onclick="selectPage()">Use selected Page</button></div><p id="pageMsg" class="muted"></p></section>
 <section class="card"><h2>Meta app setup</h2><p class="muted">Facebook Page connection requires your own Meta developer app. The app credentials are kept on the Worker and are never shown in this dashboard.</p><p>Exact OAuth redirect URI to register in Meta for Developers:</p><p><code id="metaRedirectUri">Loading…</code></p><p class="muted">After creating the app, configure these Worker values: <code>META_APP_ID</code>, <code>META_APP_SECRET</code>, and <code>META_REDIRECT_URI</code> (use the exact URI above). Keep the app secret server-side. The app must have Facebook Login configured and request only <code>pages_show_list</code>, <code>pages_read_engagement</code>, and <code>pages_manage_posts</code>.</p></section>
 <section class="card"><h2>AI image test</h2><p class="muted">Generate an original image using Cloudflare Workers AI. Image storage uses the configured Supabase Storage bucket.</p><p id="storageStatus" class="muted">Storage status not checked.</p><input id="imagePrompt" placeholder="Describe an original image based on a current trend"><button onclick="generateImage()">Generate test image</button><p id="imageMsg" class="muted"></p><div id="assetList" class="muted"></div></section>
@@ -38,6 +39,7 @@ async function generateImage(){try{const prompt=document.getElementById('imagePr
 async function loadAssets(){try{const d=await api('/api/images');document.getElementById('assetList').textContent=d.assets.length?d.assets.length+' generated asset(s) stored. Latest: '+d.assets[0].prompt:'No generated images stored yet.'}catch{}}
 async function loadStorage(){try{const d=await api('/api/storage/status');document.getElementById('storageStatus').textContent=d.reachable?'Supabase Storage connected · private bucket '+d.bucket:d.configured?'Supabase credentials configured, but bucket check failed (HTTP '+d.http_status+')':'Supabase Storage credentials not configured.'}catch(e){document.getElementById('storageStatus').textContent=e.message}}
 async function approvePost(id){try{await api('/api/posts/approve',{method:'POST',body:JSON.stringify({post_id:id})});await load()}catch(e){alert(e.message)}}
+async function runAudienceAudit(){const box=document.getElementById('audienceAudit');box.textContent='Reading Page profile, audience insights and recent posts from Meta…';try{const d=await api('/api/facebook/audience-audit');box.textContent=JSON.stringify(d,null,2)}catch(e){box.textContent='Audit could not complete: '+e.message}}
 async function selectPage(){try{const id=document.getElementById('pageSelect').value;if(!id)throw new Error('Choose a Page first');await api('/api/pages/select',{method:'POST',body:JSON.stringify({page_id:id})});document.getElementById('pageMsg').textContent='Active Page updated.';await load()}catch(e){document.getElementById('pageMsg').textContent=e.message}}
 async function reconcilePublished(id){const metaId=prompt('Enter the Facebook post ID after verifying the post exists on your Page:');if(!metaId||!metaId.trim())return;try{await api('/api/posts/reconcile',{method:'POST',body:JSON.stringify({post_id:id,action:'mark_published',meta_post_id:metaId.trim()})});await load()}catch(e){alert(e.message)}}
 async function reconcileNotPublished(id){if(!confirm('Confirm that you checked the Facebook Page and this post is NOT present. Only then will it be requeued.'))return;try{await api('/api/posts/reconcile',{method:'POST',body:JSON.stringify({post_id:id,action:'requeue',confirm_not_published:true})});await load()}catch(e){alert(e.message)}}
@@ -69,7 +71,7 @@ export default {
    const state=randomToken(),hash=await sha256(state);
    await env.DB.prepare("INSERT INTO oauth_states(state_hash,session_id,expires_at) VALUES(?,?,?)").bind(hash,session.id,new Date(Date.now()+10*60*1000).toISOString()).run();
    const graph=graphVersion(env),auth=new URL("https://www.facebook.com/"+graph+"/dialog/oauth");
-   auth.searchParams.set("client_id",metaAppId(env));auth.searchParams.set("redirect_uri",metaRedirectUri(env));auth.searchParams.set("state",state);auth.searchParams.set("response_type","code");auth.searchParams.set("scope","pages_show_list,pages_read_engagement,pages_manage_posts");
+   auth.searchParams.set("client_id",metaAppId(env));auth.searchParams.set("redirect_uri",metaRedirectUri(env));auth.searchParams.set("state",state);auth.searchParams.set("response_type","code");auth.searchParams.set("scope","pages_show_list,pages_read_engagement,pages_manage_posts,read_insights");
    return Response.redirect(auth.toString(),302);
   }
   const session=await getSession(request,env);if(!session)return json({error:"Authentication required"},401);
@@ -125,6 +127,55 @@ export default {
    }catch(error){
     return json({ok:false,error:"Meta could not validate the saved Page token. Reconnect the Facebook Page if this persists.",detail:error instanceof Error?error.message.slice(0,180):"Unknown Meta API error",publish_test:{performed:false,public_post_created:false}},502);
    }
+  }
+  if(path==="/api/facebook/audience-audit"&&request.method==="GET"){
+   const page=await env.DB.prepare("SELECT id,page_name,page_access_token_enc FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string;page_name:string;page_access_token_enc:string}>();
+   if(!page)return json({ok:false,error:"No active Facebook Page is selected"},409);
+   if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32||!metaAppId(env)||!metaAppSecret(env))return json({ok:false,error:"Meta credentials or token-encryption key are not configured"},503);
+   try{
+    const pageToken=await decryptToken(page.page_access_token_enc,env.SESSION_SECRET);
+    const debugUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/debug_token");
+    debugUrl.searchParams.set("input_token",pageToken);
+    debugUrl.searchParams.set("access_token",metaAppId(env)+"|"+metaAppSecret(env));
+    const debug=await graphRequest(debugUrl.toString());
+    const token=debug.data||{};
+    const scopes=Array.isArray(token.scopes)?token.scopes.map((x:unknown)=>String(x)):[];
+    const analyticsReady=scopes.includes("read_insights");
+    const profileUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id));
+    profileUrl.searchParams.set("fields","id,name,category,about,description,website,link,fan_count,followers_count");
+    profileUrl.searchParams.set("access_token",pageToken);
+    const profile=await graphRequest(profileUrl.toString());
+    const since=Math.floor(Date.now()/1000)-30*24*60*60;
+    const postsUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id)+"/published_posts");
+    postsUrl.searchParams.set("fields","id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)");
+    postsUrl.searchParams.set("since",String(since));
+    postsUrl.searchParams.set("limit","25");
+    postsUrl.searchParams.set("access_token",pageToken);
+    const postsResult=await graphRequest(postsUrl.toString());
+    const metrics=["page_follows","page_post_engagements","page_media_view","page_total_media_view_unique","page_fans_country","page_fans_locale"];
+    const insights:Record<string,unknown>={};
+    if(analyticsReady){
+     const results=await Promise.all(metrics.map(async metric=>{
+      const insightUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id)+"/insights");
+      insightUrl.searchParams.set("metric",metric);
+      insightUrl.searchParams.set("period","day");
+      insightUrl.searchParams.set("since",String(since));
+      insightUrl.searchParams.set("until",String(Math.floor(Date.now()/1000)));
+      insightUrl.searchParams.set("access_token",pageToken);
+      try{const result=await graphRequest(insightUrl.toString());return [metric,{ok:true,data:result.data||[]}];}
+      catch(error){return [metric,{ok:false,error:error instanceof Error?error.message.slice(0,240):"Metric unavailable"}];}
+     }));
+     for(const [metric,result] of results)insights[String(metric)]=result;
+    }
+    const countryData=(insights.page_fans_country as any)?.data?.[0]?.values?.slice(-1)?.[0]?.value;
+    const tier1Codes=["US","GB","CA","AU","NZ"];
+    const tier1CountryCounts:Record<string,number>={};
+    if(countryData&&typeof countryData==="object"&&!Array.isArray(countryData)){
+     for(const code of tier1Codes)if(Number.isFinite(Number(countryData[code])))tier1CountryCounts[code]=Number(countryData[code]);
+    }
+    const postRows=Array.isArray(postsResult.data)?postsResult.data:[];
+    return json({ok:true,page:{id:profile.id,name:profile.name,category:profile.category||null,about:profile.about||null,description:profile.description||null,website:profile.website||null,link:profile.link||null,fan_count:profile.fan_count??null,followers_count:profile.followers_count??null},token:{valid:token.is_valid===true,expires_at:token.expires_at||0,granted_permissions:scopes},analytics:{ready:analyticsReady,required_permission:"read_insights",tier1_country_codes:tier1Codes,tier1_country_counts_from_page_fans_country:tier1CountryCounts,metrics:insights,notes:["Country breakdown is based on Page likes (page_fans_country), not necessarily all current followers.","Meta suppresses demographic metrics unless at least 100 people qualify.","Page Insights may be unavailable for Pages below Meta's minimum eligibility threshold."]},recent_posts:{window_days:30,returned:postRows.length,has_more:!!postsResult.paging?.next,posts:postRows.map((post:any)=>({id:post.id,message:post.message||"",created_time:post.created_time||null,permalink_url:post.permalink_url||null,shares:post.shares?.count??0,reactions:post.likes?.summary?.total_count??null,comments:post.comments?.summary?.total_count??null}))}});
+   }catch(error){return json({ok:false,error:"Meta audience audit failed",detail:error instanceof Error?error.message.slice(0,400):"Unknown Meta API error",hint:"Check the Page token, ANALYZE task and read_insights permission. No Page settings or posts were changed."},502);}
   }
   if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
   if(path==="/api/queue/generate"&&request.method==="POST")return generateDraftQueue(request,env);
