@@ -31,7 +31,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 The Facebook Page connection and one-time publishing test have been verified, automatic publishing is enabled with the Page owner's authorization, and the worldwide automatic queue engine is deployed. The first automatic queue attempt exposed two external blockers: a retired caption model (now replaced and live-inference tested) and Google Trends RSS feed access from the Worker runtime. The current feed-resilience update adds browser-compatible headers, limited concurrency, retries, diagnostics, and caching. Do not call the system fully operational until a successful Cron heartbeat, at least one automatically generated queued post, and a scheduled Facebook publication are verified. Never commit secrets.
 
 ## Local development
-Install Wrangler, create the D1 database, apply migrations 0001–0007, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
+Install Wrangler, create the D1 database, apply migrations 0001–0009, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
 
 ## Admin access and Facebook Page connection
 - Configure `ADMIN_EMAIL`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` for the allowlisted passwordless email sign-in. Configure `SESSION_SECRET` (32+ characters) as a Worker secret. Successful sign-in issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
@@ -57,7 +57,7 @@ Install Wrangler, create the D1 database, apply migrations 0001–0007, create t
 - Current Cloudflare Workers AI pricing lists a 10,000-Neuron daily free allocation. Actual usage depends on model, resolution/tiles and steps; monitor the Workers AI dashboard. Twelve 4-step FLUX.1 schnell images per day are expected to remain within the published daily free allocation under the current model pricing, but actual usage depends on retries and other Workers AI calls; monitor usage and never assume a billing guarantee.
 - Supabase Storage must be configured with a private bucket and Worker secrets before image storage can work.
 
-## Infrastructure state (2026-12-31)
+## Infrastructure state (2027-01-01)
 - Cloudflare Worker `facebook-ai-auto-poster` is deployed and the passwordless email sign-in flow has been verified in production.
 - Cloudflare D1 database `facebook-ai-auto-poster` is in APAC. Production schedule target: Asia/Kolkata, 06:00 anchor, 12 posts/day, 2-hour interval, region GLOBAL. The guarded D1 schedule upgrade preserves the existing auto-publish setting and does not rewrite queued posts.
 - The private Supabase Storage bucket is configured in the Worker as `fb-auto-poster-media`; verify live bucket connectivity from the dashboard before generating images.
