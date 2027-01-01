@@ -553,7 +553,7 @@ async function generateReelDraft(request:Request,env:Env):Promise<Response>{
   const generated=await env.AI.run("pruna/p-video",{prompt,duration:15,resolution:"720p",fps:24,aspect_ratio:"9:16",draft:true,save_audio:false,prompt_upsampling:true});
   const videoUrl=String(generated?.result?.video||generated?.video||"");
   if(!videoUrl)throw new Error("Video model returned no MP4 URL");
-  const parsed=new URL(videoUrl);if(parsed.protocol!=="https:")throw new Error("Video model returned an unsafe URL");
+  const parsed=new URL(videoUrl);const trustedVideoHost=["aig.cloudflare.com","cloudfront.net"].some(host=>parsed.hostname===host||parsed.hostname.endsWith("."+host));if(parsed.protocol!=="https:"||parsed.username||parsed.password||!trustedVideoHost)throw new Error("Video model returned an untrusted MP4 URL");
   const videoResponse=await fetch(parsed.toString());
   if(!videoResponse.ok)throw new Error("Generated video download failed ("+videoResponse.status+")");
   const contentType=(videoResponse.headers.get("content-type")||"").toLowerCase();
