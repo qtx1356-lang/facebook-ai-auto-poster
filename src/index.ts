@@ -100,7 +100,7 @@ export default {
   if(path==="/api/posts"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,caption,image_key,scheduled_at,status,attempts,last_error,published_at FROM posts ORDER BY scheduled_at DESC LIMIT 100").all();return json({posts:results});}
   if(path==="/api/trends"&&request.method==="GET")return json(await fetchGoogleTrends(env).catch((error)=>({ok:false,source:"Google Trends RSS",error:error instanceof Error?error.message:"Trend discovery failed",trends:[]})));
   if(path==="/api/facebook/verify"&&request.method==="GET"){
-   const page=await env.DB.prepare("SELECT id,page_name,page_access_token_enc FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string;page_name:string;page_access_token_enc:string;mime_type:string}>();
+   const page=await env.DB.prepare("SELECT id,page_name,page_access_token_enc FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string;page_name:string;page_access_token_enc:string}>();
    if(!page)return json({ok:false,error:"No active Facebook Page is selected"},409);
    if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32||!metaAppId(env)||!metaAppSecret(env))return json({ok:false,error:"Meta credentials or token-encryption key are not configured"},503);
    try{
