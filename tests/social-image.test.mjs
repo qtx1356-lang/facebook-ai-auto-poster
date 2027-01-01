@@ -16,6 +16,8 @@ test("renders a branded SVG overlay and escapes headline markup", () => {
   const svg = createSocialImageSvg(pngHeader, "New AI <Tools> & Big Ideas", "One clear idea can change how you work");
   assert.match(svg, /TRENDSPARK/);
   assert.match(svg, /QUICK EXPLAINER/);
+  assert.match(svg, /WHY IT MATTERS/);
+  assert.match(svg, /One clear idea can change how you work/);
   assert.match(svg, /New AI &lt;Tools&gt; &amp; Big Ideas/);
   assert.match(svg, /data:image\/png;base64,/);
 });
