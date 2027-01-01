@@ -439,7 +439,8 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
  const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:Number(x.international_score)||trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
  const created:any[]=[];
- for(let i=0;i<Math.min(available.length,candidates.length);i++){
+ let lastImageError:unknown=null;
+ for(let i=0;i<candidates.length&&created.length<available.length;i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
   const prompt="Create one Facebook caption and one original image brief for an international audience. Topic: "+trend.topic+". Markets: "+(trend.regions||[]).join(", ")+". Do not assume what the topic is or make factual claims; use a neutral question if unclear. Caption under 220 characters and at most two relevant hashtags. Image prompt: a concrete original square illustration under 300 characters, no text, logos, celebrities or copyrighted characters. Return only one JSON object with string keys caption and image_prompt. No placeholders.";
   let caption="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
@@ -464,17 +465,23 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
    imagePrompt="A distinct original square abstract illustration inspired by the topic "+displayTopic+", symbolizing a worldwide conversation, no text, logos, real people or copyrighted material.";
    if(caption.length>700||imagePrompt.length>700)throw new Error("Trend topic is too long for safe fallback content: "+String(lastCaptionError||"invalid model response"));
   }
-  const image=await generateImageBytes(env,imagePrompt);
+  let image:{bytes:Uint8Array;hash:string}|null=null;
+  for(let imageAttempt=0;imageAttempt<2&&!image;imageAttempt++){
+   try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."));}
+   catch(error){lastImageError=error;}
+  }
+  if(!image){console.warn("TrendSpark image generation failed for topic; trying the next worldwide trend",lastImageError instanceof Error?lastImageError.message:"unknown image error");continue;}
   const hash=image.hash,existingAsset=await env.DB.prepare("SELECT object_key FROM media_assets WHERE sha256=?").bind(hash).first<{object_key:string}>();
   const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".jpg";
   if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
   await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"GLOBAL",trend.score).run();
   if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
   const postStatus=autoQueue?"queued":"draft";
-  await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,?)").bind(postId,active.id,topicId,caption,key,hash,available[i],postStatus).run();
+  await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,?)").bind(postId,active.id,topicId,caption,key,hash,available[created.length],postStatus).run();
   if(autoQueue)await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,?,?)").bind(postId,usedCaptionFallback?"auto_queued_fallback":"auto_queued",usedCaptionFallback?"Safe neutral caption fallback used because the caption model returned an invalid response":"Generated from worldwide trends by the scheduled automation").run();
-  created.push({id:postId,topic:trend.topic,scheduled_at:available[i],status:postStatus});
+  created.push({id:postId,topic:trend.topic,scheduled_at:available[created.length],status:postStatus});
  }
+ if(autoQueue&&created.length===0&&lastImageError)throw new Error("Image generation failed for all available replacement trends: "+(lastImageError instanceof Error?lastImageError.message:"unknown image error"));
  return json({ok:true,created:created.length,posts:created,remaining_candidates:candidates.length-created.length},201);
 }
 async function replenishAutoQueue(env:Env){
@@ -490,7 +497,7 @@ async function replenishAutoQueue(env:Env){
   if(!response.ok)throw new Error(result.error||result.message||("Queue generation returned "+response.status));
   created=Number(result.created)||0;
  }catch(error){errorText=(error instanceof Error?error.message:"Automatic queue generation failed").slice(0,700);}
- await env.DB.prepare("UPDATE auto_queue_state SET lease_until=NULL,last_run_at=CURRENT_TIMESTAMP,last_created=?,last_error=?,retry_after=CASE WHEN ? IS NULL THEN NULL ELSE datetime('now','+15 minutes') END WHERE id=1").bind(created,errorText,errorText).run();
+ await env.DB.prepare("UPDATE auto_queue_state SET lease_until=NULL,last_run_at=CURRENT_TIMESTAMP,last_created=?,last_error=?,retry_after=CASE WHEN ? IS NULL THEN NULL ELSE datetime('now','+1 minute') END WHERE id=1").bind(created,errorText,errorText).run();
 }
 function isSensitiveTrend(topic:string){return /\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|tornado|hurricane|thunderstorm|severe weather|wildfire|tsunami|blizzard|heatwave|flash flood|storm warning|weather alert|evacuation|war|hostage|child abuse)\b/i.test(topic);}
 function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
