@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSocialImageSvg, wrapHeadline } from "../src/social-image.ts";
+import { createSocialImageSvg, wrapHeadline } from "../src/social-image-layout.ts";
 
 test("wraps image headlines into readable lines and caps at three", () => {
   assert.deepEqual(wrapHeadline("The World Is Watching This Major Technology Breakthrough"), [
