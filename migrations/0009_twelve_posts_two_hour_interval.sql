@@ -1,5 +1,6 @@
 -- Expand the supported schedule from six posts every four hours to twelve every two hours.
 -- Preserve the existing timezone, anchor, trend region and publishing mode.
+DROP TABLE IF EXISTS settings_v2;
 CREATE TABLE settings_v2 (
  id INTEGER PRIMARY KEY CHECK (id=1),
  timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
