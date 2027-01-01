@@ -1,4 +1,5 @@
 import { nextScheduleSlots } from "./schedule.js";
+import { composeSocialImage } from "./social-image.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:{prompt:string;steps?:number;max_tokens?:number;temperature?:number}):Promise<{image?:string;response?:string}>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -128,7 +129,7 @@ export default {
   if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
   if(path==="/api/queue/generate"&&request.method==="POST")return generateDraftQueue(request,env);
   if(path==="/api/storage/status"&&request.method==="GET"){const config=supabaseStorageConfig(env);if(!config)return json({configured:false,bucket:env.SUPABASE_BUCKET||"fb-auto-poster-media"});const check=await fetch(config.base+"/storage/v1/bucket/"+encodeURIComponent(config.bucket),{headers:{"apikey":config.key,"authorization":"Bearer "+config.key}});return json({configured:true,bucket:config.bucket,reachable:check.ok,http_status:check.status});}
-  if(path==="/api/images/view"&&request.method==="GET"){const key=url.searchParams.get("key")||"";if(!/^generated\/[A-Za-z0-9-]+\.jpg$/.test(key))return json({error:"Invalid image key"},400);try{const bytes=await downloadSupabaseObject(env,key);return new Response(bytes,{headers:{"content-type":"image/jpeg","cache-control":"private, max-age=300","x-content-type-options":"nosniff"}});}catch(error){return json({error:error instanceof Error?error.message:"Image unavailable"},404);}}
+  if(path==="/api/images/view"&&request.method==="GET"){const key=url.searchParams.get("key")||"";if(!/^generated\/[A-Za-z0-9-]+\.(?:jpg|png)$/.test(key))return json({error:"Invalid image key"},400);try{const bytes=await downloadSupabaseObject(env,key);return new Response(bytes,{headers:{"content-type":key.endsWith(".png")?"image/png":"image/jpeg","cache-control":"private, max-age=300","x-content-type-options":"nosniff"}});}catch(error){return json({error:error instanceof Error?error.message:"Image unavailable"},404);}}
   if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
   if(path==="/api/images/generate"&&request.method==="POST")return generateImage(request,env);
   if(path==="/api/pages/select"&&request.method==="POST"){
@@ -150,11 +151,11 @@ async function testPublish(_request:Request,env:Env):Promise<Response>{
   if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32)return json({error:"Session encryption is not configured"},503);
   if(!env.AI||!supabaseStorageConfig(env))return json({error:"Image generation or Supabase Storage is not configured"},503);
   const caption="TrendSpark connection test: Our Facebook publishing connection is working. Thanks for following TrendSpark!";
-  const prompt="Create a polished square social media announcement graphic for a new page named TrendSpark. Use an abstract upward-trending line, subtle spark motif, modern blue and warm yellow palette, clean professional composition. Include legible exact text: TRENDSPARK and CONNECTION TEST. No other text, no logos, no watermark.";
-  const image=await generateImageBytes(env,prompt);
-  const key="generated/"+crypto.randomUUID()+".jpg";
-  await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
-  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,image.hash).run();
+  const prompt="Create a polished square editorial cartoon / 3D-style social media announcement illustration for a new global trend page. Use a lively abstract upward-trending line, a friendly spark character, modern deep-blue and warm-yellow palette, clean professional composition. No text, letters, logos, or watermark.";
+  const image=await generateImageBytes(env,prompt,"TRENDSPARK CONNECTION TEST");
+  const key="generated/"+crypto.randomUUID()+".png";
+  await uploadSupabaseObject(env,key,image.bytes,"image/png");
+  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,prompt+" | headline: TRENDSPARK CONNECTION TEST","@cf/black-forest-labs/flux-1-schnell","image/png",image.bytes.byteLength,image.hash).run();
   const id=crypto.randomUUID();
   await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,NULL,?,?,?,?, 'queued')").bind(id,page.id,caption,key,image.hash,new Date().toISOString()).run();
   await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'test_publish_started','Admin-authorized one-time TrendSpark publishing test; automatic publishing remains off')").bind(id).run();
@@ -359,7 +360,7 @@ async function processDuePosts(env:Env){
 async function publishQueuedPost(env:Env,id:string){
  const claim=await env.DB.prepare("UPDATE posts SET status='publishing',attempts=attempts+1 WHERE id=? AND status='queued'").bind(id).run();
  if(!claim.meta.changes)return;
- const post=await env.DB.prepare("SELECT p.id,p.page_id,p.caption,p.image_key,p.attempts,f.page_access_token_enc FROM posts p JOIN facebook_pages f ON f.id=p.page_id WHERE p.id=?").bind(id).first<{id:string;page_id:string;caption:string;image_key:string;attempts:number;page_access_token_enc:string}>();
+ const post=await env.DB.prepare("SELECT p.id,p.page_id,p.caption,p.image_key,p.attempts,COALESCE(m.mime_type,'image/jpeg') AS mime_type,f.page_access_token_enc FROM posts p JOIN facebook_pages f ON f.id=p.page_id LEFT JOIN media_assets m ON m.object_key=p.image_key WHERE p.id=?").bind(id).first<{id:string;page_id:string;caption:string;image_key:string;attempts:number;mime_type:string;page_access_token_enc:string}>();
  if(!post){await env.DB.prepare("UPDATE posts SET status='failed',last_error='Connected Page token record is missing' WHERE id=?").bind(id).run();return;}
  if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32){await env.DB.prepare("UPDATE posts SET status='failed',last_error='SESSION_SECRET is not configured' WHERE id=?").bind(id).run();return;}
  let requestStarted=false;
@@ -369,7 +370,9 @@ async function publishQueuedPost(env:Env,id:string){
   const form=new FormData();
   form.set("message",post.caption);
   form.set("access_token",token);
-  form.set("source",new Blob([bytes.slice().buffer as ArrayBuffer],{type:"image/jpeg"}),"facebook-post.jpg");
+  const mimeType=post.mime_type==="image/png"?"image/png":"image/jpeg";
+  const extension=mimeType==="image/png"?"png":"jpg";
+  form.set("source",new Blob([bytes.slice().buffer as ArrayBuffer],{type:mimeType}),"facebook-post."+extension);
   requestStarted=true;
   const response=await fetch("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(post.page_id)+"/photos",{method:"POST",body:form});
   const data=await response.json().catch(()=>({})) as any;
@@ -442,19 +445,21 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  let lastImageError:unknown=null;
  for(let i=0;i<candidates.length&&created.length<available.length;i++){
   const trend=candidates[i],topicId=crypto.randomUUID(),postId=crypto.randomUUID();
-  const prompt="Create one Facebook caption and one original image brief for an international audience. Topic: "+trend.topic+". Markets: "+(trend.regions||[]).join(", ")+". Do not assume what the topic is or make factual claims; use a neutral question if unclear. Caption under 220 characters and at most two relevant hashtags. Image prompt: a concrete original square illustration under 300 characters, no text, logos, celebrities or copyrighted characters. Return only one JSON object with string keys caption and image_prompt. No placeholders.";
-  let caption="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
+  const prompt="Create Facebook post content for an international audience. Topic: "+trend.topic+". Markets: "+(trend.regions||[]).join(", ")+". Do not invent facts or assume uncertain context; if unclear, use a neutral curiosity-led angle. Return JSON only with string keys caption, image_headline, image_prompt. caption: natural engaging post text under 220 characters, at most two relevant hashtags. image_headline: 5 to 10 punchy words, ideally under 55 characters, accurate to the topic, suitable for large text overlay. image_prompt: under 300 characters, a colorful original editorial cartoon or polished 3D illustration, expressive visual storytelling, clear subject, strong composition, suitable for a global social feed; no text, letters, logos, celebrities, copyrighted characters, or real-person likenesses. No placeholders.";
+  let caption="",imageHeadline="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
   for(let attempt=0;attempt<2&&!caption;attempt++){
    try{
     const generated=await env.AI.run("@cf/zai-org/glm-4.7-flash",{prompt,max_tokens:320,temperature:0.1,response_format:{type:"json_object"},chat_template_kwargs:{enable_thinking:false}} as any) as {response?:string;text?:string;choices?:Array<{text?:string}>};
     const rawText=String(generated.response||generated.text||generated.choices?.[0]?.text||"").trim();
     const jsonStart=rawText.indexOf("{"),jsonEnd=rawText.lastIndexOf("}");
     if(jsonStart<0||jsonEnd<=jsonStart)throw new Error("Caption model returned no JSON object");
-    const content=JSON.parse(rawText.slice(jsonStart,jsonEnd+1)) as {caption?:string;image_prompt?:string};
+    const content=JSON.parse(rawText.slice(jsonStart,jsonEnd+1)) as {caption?:string;image_headline?:string;image_prompt?:string};
     const nextCaption=String(content.caption||"").trim();
+    const nextHeadline=String(content.image_headline||"").trim();
     const nextImagePrompt=String(content.image_prompt||"").trim();
-    if(!nextCaption||nextCaption.length>700||nextImagePrompt.length<20||nextImagePrompt.length>700)throw new Error("Caption model returned invalid field lengths");
+    if(!nextCaption||nextCaption.length>700||nextHeadline.length<8||nextHeadline.length>90||nextImagePrompt.length<20||nextImagePrompt.length>700)throw new Error("Caption model returned invalid field lengths");
     caption=nextCaption;
+    imageHeadline=nextHeadline;
     imagePrompt=nextImagePrompt;
    }catch(error){lastCaptionError=error;}
   }
@@ -462,20 +467,21 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
    usedCaptionFallback=true;
    const displayTopic=trend.topic.replace(/\\s+/g," ").trim();
    caption="What stands out to you about "+displayTopic+"? Join the global conversation. #TrendingNow";
-   imagePrompt="A distinct original square abstract illustration inspired by the topic "+displayTopic+", symbolizing a worldwide conversation, no text, logos, real people or copyrighted material.";
+   imageHeadline=("Why Everyone Is Talking About "+displayTopic).split(/\s+/).slice(0,10).join(" ").slice(0,70);
+   imagePrompt="A colorful original editorial cartoon or polished 3D illustration inspired by "+displayTopic+", expressive visual storytelling, bold clear composition, no text, logos, real people or copyrighted material.";
    if(caption.length>700||imagePrompt.length>700)throw new Error("Trend topic is too long for safe fallback content: "+String(lastCaptionError||"invalid model response"));
   }
   let image:{bytes:Uint8Array;hash:string}|null=null;
   for(let imageAttempt=0;imageAttempt<2&&!image;imageAttempt++){
-   try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."));}
+   try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."),imageHeadline);}
    catch(error){lastImageError=error;}
   }
   if(!image){console.warn("TrendSpark image generation failed for topic; trying the next worldwide trend",lastImageError instanceof Error?lastImageError.message:"unknown image error");continue;}
   const hash=image.hash,existingAsset=await env.DB.prepare("SELECT object_key FROM media_assets WHERE sha256=?").bind(hash).first<{object_key:string}>();
-  const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".jpg";
-  if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/jpeg");
+  const key=existingAsset?.object_key||"generated/"+crypto.randomUUID()+".png";
+  if(!existingAsset)await uploadSupabaseObject(env,key,image.bytes,"image/png");
   await env.DB.prepare("INSERT INTO trend_topics(id,topic,source,region,score,expires_at) VALUES(?,?,?,?,?,datetime('now','+24 hours'))").bind(topicId,trend.topic,trend.source,"GLOBAL",trend.score).run();
-  if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",image.bytes.byteLength,hash).run();
+  if(!existingAsset)await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),key,imagePrompt+" | headline: "+imageHeadline,"@cf/black-forest-labs/flux-1-schnell","image/png",image.bytes.byteLength,hash).run();
   const postStatus=autoQueue?"queued":"draft";
   await env.DB.prepare("INSERT INTO posts(id,page_id,trend_topic_id,caption,image_key,image_hash,scheduled_at,status) VALUES(?,?,?,?,?,?,?,?)").bind(postId,active.id,topicId,caption,key,hash,available[created.length],postStatus).run();
   if(autoQueue)await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,?,?)").bind(postId,usedCaptionFallback?"auto_queued_fallback":"auto_queued",usedCaptionFallback?"Safe neutral caption fallback used because the caption model returned an invalid response":"Generated from worldwide trends by the scheduled automation").run();
@@ -507,12 +513,19 @@ function trendScore(item:{topic:string;traffic?:string;published_at?:string}){
  const lengthPenalty=item.topic.length>90?8:0;
  return Math.max(0,Math.round((magnitude+age-lengthPenalty)*100)/100);
 }
-async function generateImageBytes(env:Env,prompt:string){
- const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
+async function digestImageBytes(bytes:Uint8Array){
+ const buffer=new ArrayBuffer(bytes.byteLength);
+ new Uint8Array(buffer).set(bytes);
+ return crypto.subtle.digest("SHA-256",buffer);
+}
+async function generateImageBytes(env:Env,prompt:string,headline:string){
+ const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media illustration in a colorful editorial cartoon / polished 3D storytelling style. Use expressive but non-identifiable characters or visual metaphors, vibrant yet balanced colors, a clear focal subject and uncluttered composition. Do not include any words, letters, logos, brand marks, watermarks, copyrighted characters, or identifiable real people. Visual concept: "+prompt,steps:4});
  if(!generated.image)throw new Error("Image model returned no image payload");
- const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
- if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
- const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+ const binary=atob(generated.image),baseBytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
+ if(baseBytes.byteLength<1024||baseBytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
+ const bytes=await composeSocialImage(baseBytes,headline);
+ if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Composed social image size is outside the accepted 1 KB–10 MB range");
+ const digest=await digestImageBytes(bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
  return{bytes,hash};
 }
 async function generateImage(request:Request,env:Env):Promise<Response>{
@@ -521,15 +534,17 @@ async function generateImage(request:Request,env:Env):Promise<Response>{
  const body=await request.json().catch(()=>({})) as {prompt?:string};
  const prompt=String(body.prompt||"").trim();if(prompt.length<12||prompt.length>1800)return json({error:"Prompt must be between 12 and 1800 characters"},400);
  try{
-  const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media image. Do not reproduce existing photographs, logos, brand marks, copyrighted characters, or identifiable celebrity likenesses. Do not add watermarks. Visual concept: "+prompt,steps:4});
+  const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media illustration in a colorful editorial cartoon / polished 3D storytelling style. Use expressive visual storytelling, vibrant but balanced colors, a clear focal subject and uncluttered composition. Do not include text, letters, logos, brand marks, watermarks, copyrighted characters, or identifiable real people. Visual concept: "+prompt,steps:4});
   if(!generated.image)throw new Error("Image model returned no image payload");
   const binary=atob(generated.image),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
   if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
   const digest=await crypto.subtle.digest("SHA-256",bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
   const duplicate=await env.DB.prepare("SELECT id FROM media_assets WHERE sha256=?").bind(hash).first<{id:string}>();if(duplicate)return json({ok:true,duplicate:true,id:duplicate.id,sha256:hash});
-  const id=crypto.randomUUID(),key="generated/"+id+".jpg";
-  await uploadSupabaseObject(env,key,bytes,"image/jpeg");
-  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/jpeg",bytes.byteLength,hash).run();
-  return json({ok:true,id,object_key:key,storage:"supabase",model:"@cf/black-forest-labs/flux-1-schnell",byte_size:bytes.byteLength,sha256:hash},201);
+  const composed=await composeSocialImage(bytes,prompt.split(/\s+/).slice(0,8).join(" "));
+  const finalDigest=await digestImageBytes(composed),finalHash=[...new Uint8Array(finalDigest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+  const id=crypto.randomUUID(),key="generated/"+id+".png";
+  await uploadSupabaseObject(env,key,composed,"image/png");
+  await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,prompt,"@cf/black-forest-labs/flux-1-schnell","image/png",composed.byteLength,finalHash).run();
+  return json({ok:true,id,object_key:key,storage:"supabase",model:"@cf/black-forest-labs/flux-1-schnell",byte_size:composed.byteLength,sha256:finalHash,format:"image/png"},201);
  }catch(error){return json({error:error instanceof Error?error.message:"Image generation failed"},502);}
 }
