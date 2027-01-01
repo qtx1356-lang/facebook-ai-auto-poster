@@ -74,9 +74,9 @@ Install Wrangler, create the D1 database, apply migrations 0001–0007, create t
  
 ## TrendSpark Reels (isolated preview pipeline)
 - Reel drafts are stored in a dedicated `reel_posts` table and under the private `reels/` Supabase Storage prefix. They do not read or write the image `posts` table, its schedule slots, image hashes, or photo-publishing events.
-- The authenticated dashboard can create a 15-second, 9:16, 720p draft using Cloudflare Workers AI `pruna/p-video` in draft mode and preview the MP4 from private storage.
+- The authenticated dashboard can create a 15-second, 9:16, 720p publish-quality video with generated audio using Cloudflare Workers AI `pruna/p-video`, then preview the MP4 from private storage.
 - Video generation is an explicit user action only. Automatic Reel generation and Reel publishing are not enabled by this first phase; the existing six-image-post automation remains unchanged.
-- Draft-mode video generation is billable. Cloudflare currently lists P-Video 720p draft generation at USD $0.005 per second (approximately USD $0.075 for a 15-second preview), before any applicable taxes or other usage. See [Cloudflare P-Video model pricing and parameters](https://developers.cloudflare.com/ai/models/pruna/p-video/).
+- Publish-quality 720p video generation is billable. Cloudflare currently lists P-Video 720p generation at USD $0.02 per second (approximately USD $0.30 for a 15-second Reel), before any applicable taxes or other usage. See [Cloudflare P-Video model pricing and parameters](https://developers.cloudflare.com/ai/models/pruna/p-video/).
 - Apply migration `0007_reel_posts.sql` before deploying this feature.
 
  
