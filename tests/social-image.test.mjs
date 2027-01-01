@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSocialImageSvg, wrapHeadline } from "../src/social-image.ts";
+
+test("wraps image headlines into readable lines and caps at three", () => {
+  assert.deepEqual(wrapHeadline("The World Is Watching This Major Technology Breakthrough"), [
+    "The World Is Watching This",
+    "Major Technology Breakthrough"
+  ]);
+  assert.equal(wrapHeadline("One two three four five six seven eight nine ten eleven").length, 3);
+});
+
+test("renders a branded SVG overlay and escapes headline markup", () => {
+  const pngHeader = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00]);
+  const svg = createSocialImageSvg(pngHeader, "New AI <Tools> & Big Ideas");
+  assert.match(svg, /TRENDSPARK/);
+  assert.match(svg, /WHAT'S TRENDING/);
+  assert.match(svg, /New AI &lt;Tools&gt; &amp; Big Ideas/);
+  assert.match(svg, /data:image\/png;base64,/);
+});
+
+test("rejects empty headlines and unsupported source image formats", () => {
+  assert.throws(() => createSocialImageSvg(new Uint8Array([1,2,3]), "A valid headline here"));
+  assert.throws(() => createSocialImageSvg(new Uint8Array([0x89,0x50,0x4e,0x47]), ""));
+});
