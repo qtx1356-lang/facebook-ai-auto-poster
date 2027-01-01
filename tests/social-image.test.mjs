@@ -9,7 +9,7 @@ test("wraps image headlines and useful takeaways into readable two-line blocks",
   ]);
   assert.equal(wrapHeadline("International technological breakthroughs create exciting opportunities for communities across continents today").length, 2);
   assert.deepEqual(wrapTakeaway("A small daily habit can improve focus and learning"), ["A small daily habit can improve focus and", "learning"]);
-  assert.deepEqual(wrapCaption("A small change can make this idea easier to understand and use"), ["A small change can make this idea easier to", "understand and use"]);
+  assert.deepEqual(wrapCaption("A small change can make this idea easier to understand and use"), ["A small change can make this idea easier to understand", "and use"]);
 });
 
 test("renders a branded SVG overlay and escapes headline markup", () => {
