@@ -303,7 +303,7 @@ async function fetchGoogleTrends(env:Env){
  const cached=await env.DB.prepare("SELECT payload FROM trend_feed_cache WHERE id=1 AND expires_at>CURRENT_TIMESTAMP").first<{payload:string}>();
  if(cached){try{return JSON.parse(cached.payload) as {ok:boolean;region:string;regions_checked:number;regions_requested:number;fetched_at:string;trends:any[]};}catch{}}
  // Aggregate Google Trending Now RSS signals across multiple major markets.
- const regions=["US","GB","IN","CA","AU","JP","DE","FR","BR","KR","SG","ZA"];
+ const regions=["US","GB","CA","AU","NZ","JP","DE","FR","BR","KR","SG","ZA"];
  type FeedItem={id:number;topic:string;traffic:string;published_at:string;region:string;source:string};
  const fetchRegion=async(region:string):Promise<FeedItem[]>=>{
   const url="https://trends.google.com/trending/rss?geo="+region;
