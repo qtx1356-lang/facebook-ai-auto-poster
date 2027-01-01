@@ -410,13 +410,29 @@ async function processDuePosts(env:Env){
 async function publishQueuedPost(env:Env,id:string){
  const claim=await env.DB.prepare("UPDATE posts SET status='publishing',attempts=attempts+1 WHERE id=? AND status='queued'").bind(id).run();
  if(!claim.meta.changes)return;
- const post=await env.DB.prepare("SELECT p.id,p.page_id,p.caption,p.image_key,p.attempts,COALESCE(m.mime_type,'image/jpeg') AS mime_type,f.page_access_token_enc FROM posts p JOIN facebook_pages f ON f.id=p.page_id LEFT JOIN media_assets m ON m.object_key=p.image_key WHERE p.id=?").bind(id).first<{id:string;page_id:string;caption:string;image_key:string;attempts:number;mime_type:string;page_access_token_enc:string}>();
+ const post=await env.DB.prepare("SELECT p.id,p.page_id,p.caption,p.image_key,p.attempts,p.image_hash,COALESCE(m.mime_type,'image/jpeg') AS mime_type,COALESCE(m.prompt,'') AS image_prompt,f.page_access_token_enc FROM posts p JOIN facebook_pages f ON f.id=p.page_id LEFT JOIN media_assets m ON m.object_key=p.image_key WHERE p.id=?").bind(id).first<{id:string;page_id:string;caption:string;image_key:string;attempts:number;image_hash:string|null;mime_type:string;image_prompt:string;page_access_token_enc:string}>();
  if(!post){await env.DB.prepare("UPDATE posts SET status='failed',last_error='Connected Page token record is missing' WHERE id=?").bind(id).run();return;}
  if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32){await env.DB.prepare("UPDATE posts SET status='failed',last_error='SESSION_SECRET is not configured' WHERE id=?").bind(id).run();return;}
  let requestStarted=false;
  try{
   const token=await decryptToken(post.page_access_token_enc,env.SESSION_SECRET);
-  const bytes=await downloadSupabaseObject(env,post.image_key);
+  let bytes=await downloadSupabaseObject(env,post.image_key);
+  const hasHeadline=post.image_prompt.includes(" | headline: ");
+  const hasTakeaway=post.image_prompt.includes(" | takeaway: ");
+  if(!hasHeadline||!hasTakeaway){
+   const match=post.image_prompt.match(/ \\| headline: (.*?) \\| takeaway: (.*)$/);
+   const fallback=deriveImageCopy(post.caption);
+   const headline=match?.[1]?.trim()||fallback.headline;
+   const takeaway=match?.[2]?.trim()||fallback.takeaway;
+   const composed=await composeSocialImage(bytes,headline,takeaway);
+   const digest=await digestImageBytes(composed);
+   const hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+   await uploadSupabaseObject(env,post.image_key,composed,"image/png",true);
+   await env.DB.prepare("UPDATE media_assets SET mime_type='image/png',byte_size=?,sha256=?,prompt=? WHERE object_key=?").bind(composed.byteLength,hash,(post.image_prompt||"Legacy image")+" | headline: "+headline+" | takeaway: "+takeaway,post.image_key).run();
+   await env.DB.prepare("UPDATE posts SET image_hash=? WHERE id=?").bind(hash,id).run();
+   await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'image_text_overlay_added',?)").bind(id,"Added visible headline and takeaway to the legacy image before Facebook publishing.").run();
+   bytes=composed;
+  }
   const form=new FormData();
   form.set("message",post.caption);
   form.set("access_token",token);
@@ -462,9 +478,9 @@ function storageObjectUrl(config:{base:string;key:string;bucket:string},path:str
  const encoded=path.split("/").map(encodeURIComponent).join("/");
  return config.base+"/storage/v1/object/"+(authenticated?"authenticated/":"")+encodeURIComponent(config.bucket)+"/"+encoded;
 }
-async function uploadSupabaseObject(env:Env,path:string,bytes:Uint8Array,mimeType:string){
+async function uploadSupabaseObject(env:Env,path:string,bytes:Uint8Array,mimeType:string,overwrite=false){
  const config=supabaseStorageConfig(env);if(!config)throw new Error("Configure SUPABASE_URL and SUPABASE_SECRET_KEY; create the private Storage bucket first");
- const response=await fetch(storageObjectUrl(config,path),{method:"POST",headers:{"apikey":config.key,"authorization":"Bearer "+config.key,"content-type":mimeType,"cache-control":"3600","x-upsert":"false"},body:bytes.slice().buffer as ArrayBuffer});
+ const response=await fetch(storageObjectUrl(config,path),{method:"POST",headers:{"apikey":config.key,"authorization":"Bearer "+config.key,"content-type":mimeType,"cache-control":"3600","x-upsert":overwrite?"true":"false"},body:bytes.slice().buffer as ArrayBuffer});
  if(!response.ok){const detail=await response.text().catch(()=>"");throw new Error("Supabase Storage upload failed ("+response.status+")"+(detail?" — "+detail.slice(0,240):""));}
 }
 async function downloadSupabaseObject(env:Env,path:string){
