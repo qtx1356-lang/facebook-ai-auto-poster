@@ -41,16 +41,14 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Upgrade D1 posting schedule limits
+      - name: Verify D1 posting schedule
         shell: bash
         run: |
-          SCHEMA="$(npx wrangler d1 execute facebook-ai-auto-poster --remote --command "SELECT sql FROM sqlite_master WHERE type='table' AND name='settings'")"
-          if [[ "$SCHEMA" == *"posts_per_day=6"* ]]; then
-            npx wrangler d1 execute facebook-ai-auto-poster --remote --file=migrations/0009_twelve_posts_two_hour_interval.sql
-          elif [[ "$SCHEMA" == *"posts_per_day=12"* ]]; then
-            echo "D1 already supports twelve posts per day; no schema change needed."
+          SCHEDULE="$(npx wrangler d1 execute facebook-ai-auto-poster --remote --command "SELECT posts_per_day || '/' || interval_hours FROM settings WHERE id=1")"
+          if [[ "$SCHEDULE" == *"12/2"* ]]; then
+            echo "D1 is configured for twelve posts per day at two-hour intervals."
           else
-            echo "Unexpected D1 settings schema; refusing to modify production data."
+            echo "D1 schedule does not match the deployed twelve-post, two-hour Worker configuration."
             exit 1
           fi
         env:
