@@ -426,7 +426,7 @@ async function publishQueuedPost(env:Env,id:string){
    const fallback=deriveImageCopy(post.caption);
    const headline=match?.[1]?.trim()||fallback.headline;
    const takeaway=match?.[2]?.trim()||fallback.takeaway;
-   const composed=await composeSocialImage(bytes,headline,takeaway);
+   const composed=await composeSocialImage(bytes,headline,takeaway,post.caption);
    const digest=await digestImageBytes(composed);
    const hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
    await uploadSupabaseObject(env,post.image_key,composed,"image/png",true);
@@ -585,7 +585,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
   }
   let image:{bytes:Uint8Array;hash:string}|null=null;
   for(let imageAttempt=0;imageAttempt<2&&!image;imageAttempt++){
-   try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."),imageHeadline,imageTakeaway);}
+   try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."),imageHeadline,imageTakeaway,caption);}
    catch(error){lastImageError=error;}
   }
   if(!image){console.warn("TrendSpark image generation failed for topic; trying the next worldwide trend",lastImageError instanceof Error?lastImageError.message:"unknown image error");continue;}
@@ -630,12 +630,12 @@ async function digestImageBytes(bytes:Uint8Array){
  new Uint8Array(buffer).set(bytes);
  return crypto.subtle.digest("SHA-256",buffer);
 }
-async function generateImageBytes(env:Env,prompt:string,headline:string,takeaway="A simple idea worth understanding and sharing"){
+async function generateImageBytes(env:Env,prompt:string,headline:string,takeaway="A simple idea worth understanding and sharing",caption="A quick look at the idea behind this trend."){
  const generated=await env.AI!.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create a high-quality original square social media illustration in a colorful editorial cartoon / polished 3D storytelling style. Use expressive but non-identifiable characters or visual metaphors, vibrant yet balanced colors, a clear focal subject and uncluttered composition. Do not include any words, letters, logos, brand marks, watermarks, copyrighted characters, or identifiable real people. Visual concept: "+prompt,steps:4});
  if(!generated.image)throw new Error("Image model returned no image payload");
  const binary=atob(generated.image),baseBytes=Uint8Array.from(binary,c=>c.charCodeAt(0));
  if(baseBytes.byteLength<1024||baseBytes.byteLength>10*1024*1024)throw new Error("Generated image size is outside the accepted 1 KB–10 MB range");
- const bytes=await composeSocialImage(baseBytes,headline,takeaway);
+ const bytes=await composeSocialImage(baseBytes,headline,takeaway,caption);
  if(bytes.byteLength<1024||bytes.byteLength>10*1024*1024)throw new Error("Composed social image size is outside the accepted 1 KB–10 MB range");
  const digest=await digestImageBytes(bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
  return{bytes,hash};
