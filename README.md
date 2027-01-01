@@ -31,7 +31,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 The Facebook Page connection and one-time publishing test have been verified, automatic publishing is enabled with the Page owner's authorization, and the worldwide automatic queue engine is deployed. The first automatic queue attempt exposed two external blockers: a retired caption model (now replaced and live-inference tested) and Google Trends RSS feed access from the Worker runtime. The current feed-resilience update adds browser-compatible headers, limited concurrency, retries, diagnostics, and caching. Do not call the system fully operational until a successful Cron heartbeat, at least one automatically generated queued post, and a scheduled Facebook publication are verified. Never commit secrets.
 
 ## Local development
-Install Wrangler, create the D1 database, apply migrations 0001–0006, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
+Install Wrangler, create the D1 database, apply migrations 0001–0007, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
 
 ## Admin access and Facebook Page connection
 - Configure `ADMIN_EMAIL`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` for the allowlisted passwordless email sign-in. Configure `SESSION_SECRET` (32+ characters) as a Worker secret. Successful sign-in issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
@@ -70,3 +70,11 @@ Install Wrangler, create the D1 database, apply migrations 0001–0006, create t
 - Configure Worker secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY`; set `SUPABASE_BUCKET` as a Worker variable if using a different bucket name. Use a server-only Supabase secret key; never expose it in browser code or commit it.
 - Generated images are uploaded through the Supabase Storage REST API. The Worker can retrieve private objects server-side for future Meta photo publishing.
 - Supabase free-plan storage and egress quotas apply; monitor usage and avoid enabling paid upgrades without reviewing costs. See [Supabase Storage uploads](https://supabase.com/docs/guides/storage/uploads/standard-uploads) and [private bucket access](https://supabase.com/docs/guides/storage/buckets/fundamentals).
+
+ 
+## TrendSpark Reels (isolated preview pipeline)
+- Reel drafts are stored in a dedicated `reel_posts` table and under the private `reels/` Supabase Storage prefix. They do not read or write the image `posts` table, its schedule slots, image hashes, or photo-publishing events.
+- The authenticated dashboard can create a 15-second, 9:16, 720p draft using Cloudflare Workers AI `pruna/p-video` in draft mode and preview the MP4 from private storage.
+- Video generation is an explicit user action only. Automatic Reel generation and Reel publishing are not enabled by this first phase; the existing six-image-post automation remains unchanged.
+- Draft-mode video generation is billable. Cloudflare currently lists P-Video 720p draft generation at USD $0.005 per second (approximately USD $0.075 for a 15-second preview), before any applicable taxes or other usage. See [Cloudflare P-Video model pricing and parameters](https://developers.cloudflare.com/ai/models/pruna/p-video/).
+- Apply migration `0007_reel_posts.sql` before deploying this feature.
