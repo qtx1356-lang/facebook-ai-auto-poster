@@ -24,8 +24,8 @@ test("selects sources across distinct domains and excludes recent titles", () =>
     {title:"Third story",url:"https://b.example/3"}
   ]), now);
   const chosen = selectPageFactorySources(sources, ["Recent story"], 3);
-  assert.equal(chosen.length, 1);
-  assert.equal(new URL(chosen[0].url).hostname, "b.example");
+  assert.equal(chosen.length, 2);
+  assert.deepEqual(chosen.map(item => new URL(item.url).hostname), ["a.example", "b.example"]);
 });
 
 test("validates structured post fields and rejects risky claims", () => {
