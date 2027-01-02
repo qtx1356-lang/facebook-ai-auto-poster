@@ -5,6 +5,7 @@ import { addMarketHashtags } from "./market-localization.js";
 import { isNearDuplicateCaption } from "./content-quality.js";
 import { createPageBrandKit } from "./page-brand-kit.js";
 import { generatePageLogo, createPageCover } from "./page-brand-assets.js";
+import { composePageSocialImage } from "./page-social-image.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -198,9 +199,36 @@ export default {
   if(path==="/api/pages"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,page_name,is_active,connected_at FROM facebook_pages ORDER BY page_name").all();return json({pages:results});}
   if(path==="/api/queue/generate"&&request.method==="POST")return generateDraftQueue(request,env);
   if(path==="/api/storage/status"&&request.method==="GET"){const config=supabaseStorageConfig(env);if(!config)return json({configured:false,bucket:env.SUPABASE_BUCKET||"fb-auto-poster-media"});const check=await fetch(config.base+"/storage/v1/bucket/"+encodeURIComponent(config.bucket),{headers:{"apikey":config.key,"authorization":"Bearer "+config.key}});return json({configured:true,bucket:config.bucket,reachable:check.ok,http_status:check.status});}
-  if(path==="/api/images/view"&&request.method==="GET"){const key=url.searchParams.get("key")||"";if(!/^generated\/[A-Za-z0-9-]+\.(?:jpg|png)$/.test(key))return json({error:"Invalid image key"},400);try{const bytes=await downloadSupabaseObject(env,key);return new Response(bytes,{headers:{"content-type":key.endsWith(".png")?"image/png":"image/jpeg","cache-control":"private, max-age=300","x-content-type-options":"nosniff"}});}catch(error){return json({error:error instanceof Error?error.message:"Image unavailable"},404);}}
+  if(path==="/api/images/view"&&request.method==="GET"){const key=url.searchParams.get("key")||"";if(!/^generated\/(?:[A-Za-z0-9-]+\.(?:jpg|png)|page-factory\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9-]+\.png)$/.test(key))return json({error:"Invalid image key"},400);try{const bytes=await downloadSupabaseObject(env,key);return new Response(bytes,{headers:{"content-type":key.endsWith(".png")?"image/png":"image/jpeg","cache-control":"private, max-age=300","x-content-type-options":"nosniff"}});}catch(error){return json({error:error instanceof Error?error.message:"Image unavailable"},404);}}
   if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
   if(path==="/api/images/generate"&&request.method==="POST")return generateImage(request,env);
+  if(path==="/api/page-factory/content/image"&&request.method==="POST"){
+   const body=await request.json().catch(()=>({})) as {page_id?:string;prompt?:string;headline?:string;takeaway?:string;caption?:string};
+   const pageId=String(body.page_id||"").trim(),prompt=String(body.prompt||"").trim(),headline=String(body.headline||"").trim(),takeaway=String(body.takeaway||"").trim(),caption=String(body.caption||"").trim();
+   if(!/^[A-Za-z0-9_-]{1,128}$/.test(pageId))return json({error:"A valid page_id is required"},400);
+   if(prompt.length<12||prompt.length>1800||headline.length<3||headline.length>160||takeaway.length<5||takeaway.length>220||caption.length<5||caption.length>240)return json({error:"Provide a 12–1800 character prompt, headline (3–160), takeaway (5–220), and caption (5–240)"},400);
+   if(!env.AI||!supabaseStorageConfig(env))return json({error:"Workers AI and private Supabase Storage must be configured"},503);
+   const page=await env.DB.prepare("SELECT id,page_name FROM facebook_pages WHERE id=?").bind(pageId).first<{id:string;page_name:string}>();
+   if(!page)return json({error:"Facebook Page is not connected"},404);
+   if(page.page_name.trim().toLowerCase()==="trendspark")return json({error:"This endpoint is reserved for separate Page Factory niche Pages"},409);
+   const brand=await env.DB.prepare("SELECT brand_name,logo_object_key,brand_colors_json FROM page_brand_profiles WHERE page_id=?").bind(pageId).first<{brand_name:string;logo_object_key:string|null;brand_colors_json:string}>();
+   if(!brand?.logo_object_key)return json({error:"Generate this Page's unique brand logo before creating branded content"},409);
+   try{
+    const logo=await downloadSupabaseObject(env,brand.logo_object_key);
+    const generated=await env.AI.run("@cf/black-forest-labs/flux-1-schnell",{prompt:"Create an original square editorial illustration for a Facebook Page post. Visual concept: "+prompt+". Polished, clear focal point, accessible contrast, balanced composition. No words, letters, logos, brand marks, watermarks, copied characters, or identifiable real people.",steps:4});
+    if(!generated.image)throw new Error("Workers AI returned no image payload");
+    const binary=atob(generated.image),background=Uint8Array.from(binary,c=>c.charCodeAt(0));
+    if(background.length<1024||background.length>10*1024*1024)throw new Error("Generated artwork size is outside the accepted range");
+    const palette=JSON.parse(brand.brand_colors_json||"[]") as string[];
+    const composed=await composePageSocialImage(background,logo,brand.brand_name,palette,headline,takeaway,caption);
+    if(composed.length>10*1024*1024)throw new Error("Composed Page image exceeds the 10 MB limit");
+    const digest=await digestImageBytes(composed),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");
+    const id=crypto.randomUUID(),key="generated/page-factory/"+pageId+"/"+id+".png";
+    await uploadSupabaseObject(env,key,composed,"image/png");
+    await env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(id,key,"Page "+pageId+": "+prompt,"@cf/black-forest-labs/flux-1-schnell + Page-specific brand renderer","image/png",composed.length,hash).run();
+    return json({ok:true,page_id:pageId,page_name:page.page_name,brand_name:brand.brand_name,asset_id:id,object_key:key,sha256:hash,byte_size:composed.length,format:"image/png",message:"Post artwork generated with this Page's own logo and visual identity."},201);
+   }catch(error){return json({error:error instanceof Error?error.message:"Page-specific image generation failed"},502);}
+  }
   if(path==="/api/page-factory/brand/generate"&&request.method==="POST"){
    const body=await request.json().catch(()=>({})) as {page_id?:string;niche_key?:string;niche_name?:string};
    const pageId=String(body.page_id||"").trim(),nicheKey=String(body.niche_key||"").trim(),nicheName=String(body.niche_name||"").trim();
