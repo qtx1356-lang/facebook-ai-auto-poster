@@ -1,4 +1,23 @@
-import { wrapCaption, wrapHeadline, wrapTakeaway } from "./social-image-layout.js";
+function wrapWords(value: string, maxChars: number, maxLines: number, maxWords: number): string[] {
+  const words = String(value || "").replace(/[\\u0000-\\u001f]/g, " ").trim().split(/\\s+/).filter(Boolean).slice(0, maxWords);
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    const candidate = line ? line + " " + word : word;
+    if (candidate.length > maxChars && line) { lines.push(line); line = word; }
+    else line = candidate;
+  }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) {
+    const kept = lines.slice(0, maxLines);
+    kept[maxLines - 1] = kept[maxLines - 1].replace(/[.!?…]*$/, "") + "…";
+    return kept;
+  }
+  return lines;
+}
+const wrapHeadline = (value: string) => wrapWords(value, 30, 2, 8);
+const wrapTakeaway = (value: string) => wrapWords(value, 42, 2, 12);
+const wrapCaption = (value: string) => wrapWords(value, 58, 2, 16);
 
 const SIZE = 1024;
 function base64(bytes: Uint8Array): string {
