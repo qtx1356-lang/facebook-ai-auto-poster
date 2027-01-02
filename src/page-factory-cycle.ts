@@ -1,4 +1,4 @@
-import { selectMonthlyNiche, type NicheCandidate, type NicheHistoryEntry } from "./page-factory.js";
+import { selectMonthlyNiche, type NicheCandidate, type NicheHistoryEntry } from "./page-factory.ts";
 
 export type PageFactoryCyclePlan = {
   cycleMonth: string;
