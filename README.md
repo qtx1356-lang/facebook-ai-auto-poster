@@ -3,7 +3,7 @@
 Standalone cloud app for trend-informed AI images and publishing twelve image posts per day to a connected Facebook Page.
 
 ## Product rules
-- Twelve posts daily, two hours apart; default anchor 11:30 Asia/Kolkata (06:00 UTC), then every two hours. This sequence includes local evening windows in the US/Canada, UK, Australia and New Zealand; daylight-saving changes are naturally reflected by local clocks.
+- Up to twelve posts daily, with no fixed two-hour spacing. Posts are concentrated into three Tier-1 audience windows: 07:00 UTC (Australia/New Zealand evening), 17:00 UTC (UK evening / North American daytime), and 22:00 UTC (US/Canada evening), using 15-minute slots within each window. A rolling 24-hour cap remains in place.
 - Trend discovery informs topics; virality is never guaranteed and protected creative work is not copied.
 - Value-first international posts: one useful explanation, a practical implication and a genuine discussion question; no fabricated statistics or engagement bait. Captions include one relevant topic hashtag plus a localized country hashtag for the assigned Tier-1 or Tier-2 market. Automatic queueing skips trends when copy fails validation instead of publishing low-value filler.
 - Original colourful editorial-cartoon / polished 3D illustrations that explain the topic with a clear visual metaphor.
