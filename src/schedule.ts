@@ -30,30 +30,42 @@ function localDateTimeToUtc(year: number, month: number, day: number, hour: numb
   return new Date(guess);
 }
 
+const PRIME_TIME_UTC_WINDOWS = [7, 17, 22] as const;
+const POSTS_PER_WINDOW = 4;
+const SLOT_GAP_MS = 15 * 60 * 1000;
+
+/**
+ * Builds up to 12 daily slots in three Tier-1 audience windows:
+ * 07:00 UTC (Australia/New Zealand evening), 17:00 UTC (UK evening /
+ * North American daytime), and 22:00 UTC (US/Canada evening).
+ * Each window has four 15-minute slots. The former two-hour interval setting
+ * is intentionally ignored; only exact-time collisions are avoided by callers.
+ */
 export function nextScheduleSlots(now: Date, timeZone: string, anchor: string, intervalHours: number, count: number): string[] {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime()) ||
       typeof timeZone !== "string" || !timeZone.trim() ||
-      !/^([01]\d|2[0-3]):[0-5]\d$/.test(anchor) ||
+      !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(anchor) ||
       !Number.isInteger(intervalHours) || intervalHours < 1 || intervalHours > 24 ||
       !Number.isInteger(count) || count < 1 || count > 24) {
     throw new Error("Invalid schedule configuration");
   }
 
-  // Validate the IANA timezone before calculating any slots.
+  // Validate the IANA timezone even though the global prime-time windows are
+  // anchored in UTC to cover several widely separated Tier-1 time zones.
   localDateParts(now, timeZone);
-  const [hour, minute] = anchor.split(":").map(Number);
-  const today = localDateParts(now, timeZone);
-  const anchorUtc = localDateTimeToUtc(today.year, today.month, today.day, hour, minute, timeZone);
-  const intervalMs = intervalHours * 3600000;
-  const firstIndex = anchorUtc.getTime() > now.getTime() ? 0 : 1;
-  const candidates: string[] = [];
+  const startDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const candidates: number[] = [];
 
-  // Build one continuous sequence from today's anchor. Starting separate
-  // sequences for yesterday and today would duplicate early-morning slots.
-  for (let index = firstIndex; candidates.length < count; index++) {
-    const scheduled = new Date(anchorUtc.getTime() + index * intervalMs);
-    if (scheduled.getTime() > now.getTime()) candidates.push(scheduled.toISOString());
+  for (let dayOffset = 0; candidates.length < count; dayOffset++) {
+    const day = new Date(startDay.getTime() + dayOffset * 86400000);
+    for (const hour of PRIME_TIME_UTC_WINDOWS) {
+      const windowStart = day.getTime() + hour * 3600000;
+      for (let slot = 0; slot < POSTS_PER_WINDOW; slot++) {
+        const timestamp = windowStart + slot * SLOT_GAP_MS;
+        if (timestamp > now.getTime()) candidates.push(timestamp);
+      }
+    }
   }
 
-  return candidates;
+  return candidates.slice(0, count).map(timestamp => new Date(timestamp).toISOString());
 }

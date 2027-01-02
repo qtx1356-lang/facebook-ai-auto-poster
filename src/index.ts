@@ -375,8 +375,8 @@ async function reconcilePost(request:Request,env:Env):Promise<Response>{
   const candidates=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
   const occupied=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE status IN ('draft','queued','publishing','published') AND scheduled_at>=?").bind(new Date().toISOString()).all<{scheduled_at:string}>();
   const occupiedTimes=occupied.results.map(x=>Date.parse(x.scheduled_at)).filter(Number.isFinite);
-  const minGapMs=settings.interval_hours*3600000;
-  const slot=candidates.find(candidate=>occupiedTimes.every(time=>Math.abs(Date.parse(candidate)-time)>=minGapMs));
+  // No fixed inter-post gap: use the next prime-time slot that is not already occupied.
+  const slot=candidates.find(candidate=>occupiedTimes.every(time=>Math.abs(Date.parse(candidate)-time)>=60_000));
   if(!slot)return json({error:"No free upcoming schedule slot is available. Try again after a slot opens."},409);
   const result=await env.DB.prepare("UPDATE posts SET status='queued',scheduled_at=?,last_error=NULL WHERE id=? AND status='failed'").bind(slot,post.id).run();
   if(!result.meta.changes)return json({error:"Post status changed; refresh and try again"},409);
@@ -397,17 +397,13 @@ async function processDuePosts(env:Env){
  const settings=await env.DB.prepare("SELECT auto_publish,timezone,posts_per_day,interval_hours FROM settings WHERE id=1").first<{auto_publish:number;timezone:string;posts_per_day:number;interval_hours:number}>();
  if(!settings||settings.auto_publish!==1)return;
  const now=new Date();
- // Enforce the global spacing even for retries or manually queued overdue posts.
- const last=await env.DB.prepare("SELECT published_at FROM posts WHERE status='published' AND published_at IS NOT NULL ORDER BY published_at DESC LIMIT 1").first<{published_at:string}>();
- if(last&&now.getTime()-new Date(last.published_at).getTime()<settings.interval_hours*60*60*1000)return;
- // Enforce the cap over a rolling 24-hour window. This keeps 12 posts spaced
- // two hours apart even when the schedule crosses midnight in the Page timezone.
+ // No global inter-post delay: publish due posts whenever the cron runs.
+ // Retain the rolling 24-hour safety cap to avoid over-publishing.
  const rollingWindowStart=new Date(now.getTime()-24*60*60*1000).toISOString();
  const recent=await env.DB.prepare("SELECT COUNT(*) AS total FROM posts WHERE status='published' AND published_at IS NOT NULL AND published_at>=?").bind(rollingWindowStart).first<{total:number}>();
  if((recent?.total||0)>=settings.posts_per_day)return;
- // Publish at most one due post per cron tick. If the Worker was delayed and
- // several slots are overdue, this prevents a catch-up burst that would break
- // the configured spacing between Facebook posts.
+ // Publish at most one due post per cron tick. There is deliberately no
+ // configured two-hour (or other fixed) delay between separate posts.
  const due=await env.DB.prepare("SELECT id FROM posts WHERE status='queued' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 1").bind(now.toISOString()).all<{id:string}>();
  for(const item of due.results){try{await publishQueuedPost(env,item.id);}catch(error){await env.DB.prepare("UPDATE posts SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind("Publisher stopped safely: "+(error instanceof Error?error.message:"unknown error"),item.id).run();}}
 }
@@ -507,9 +503,9 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const slots=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
  const existing=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE scheduled_at>=? AND status!='cancelled' ORDER BY scheduled_at").bind(new Date().toISOString()).all<{scheduled_at:string}>();
  const occupiedTimes=existing.results.map(x=>Date.parse(x.scheduled_at)).filter(Number.isFinite);
- const minGapMs=settings.interval_hours*3600000;
- // Do not interleave the new anchor with already queued posts on the old anchor.
- const available=slots.filter(slot=>occupiedTimes.every(time=>Math.abs(Date.parse(slot)-time)>=minGapMs)).slice(0,count);
+ // Keep only exact-time collisions out; posts may be scheduled in adjacent
+ // prime-time slots without an artificial two-hour spacing restriction.
+ const available=slots.filter(slot=>occupiedTimes.every(time=>Math.abs(Date.parse(slot)-time)>=60_000)).slice(0,count);
  if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
  const feed=await fetchGoogleTrends(env),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
