@@ -86,8 +86,11 @@ export function createSocialImageSvg(baseImage: Uint8Array, headline: string, ta
     '<circle cx="59" cy="64" r="2.5" fill="#f4c75e"/><circle cx="105" cy="64" r="2.5" fill="#f4c75e"/><circle cx="59" cy="92" r="2.5" fill="#f4c75e"/><circle cx="105" cy="92" r="2.5" fill="#f4c75e"/>' +
     '<text x="60" y="87" font-family="Inter, sans-serif" font-size="23" font-weight="900" letter-spacing="-1" fill="#ffffff">TS</text>' +
     '<path d="M91 53 L83 72 L92 72 L86 94 L104 67 L94 67 L100 53 Z" fill="#f6c453" stroke="#0b1b3b" stroke-width="1"/>' +
-    '<text x="132" y="76" font-family="Inter, sans-serif" font-size="28" font-weight="900" letter-spacing="1.1" fill="#ffffff">TRENDSPARK</text>' +
+    '<text x="132" y="78" font-family="Inter, sans-serif" font-size="29" font-weight="900" letter-spacing="-.7" fill="#ffffff">Trend</text>' +
+    '<path d="M218 53 L209 76 L220 76 L214 98 L235 67 L223 67 L229 53 Z" fill="#f6c453" stroke="#0b1b3b" stroke-width="1"/>' +
+    '<text x="239" y="78" font-family="Inter, sans-serif" font-size="29" font-weight="900" letter-spacing="-.7" fill="#ffffff">Spark</text>' +
     '<text x="134" y="105" font-family="Inter, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.05" fill="#f6c453">WHAT’S TRENDING. WHAT MATTERS.</text>' +
+    '<text x="134" y="127" font-family="Inter, sans-serif" font-size="10.5" font-weight="800" letter-spacing=".8" fill="#ffffff">VIRAL • DISCOVER • EXPLORE</text>' +
     '<text x="68" y="157" font-family="Inter, sans-serif" font-size="18" font-weight="800" letter-spacing="2.2" fill="#fcd34d">THE QUICK TAKE</text>' + captionSvg +
     '<defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#071326" stop-opacity="0"/><stop offset=".18" stop-color="#071326" stop-opacity=".62"/><stop offset="1" stop-color="#071326" stop-opacity=".97"/></linearGradient></defs>' +
     '<rect x="0" y="570" width="' + SIZE + '" height="454" fill="url(#shade)"/>' +
