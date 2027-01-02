@@ -1,6 +1,7 @@
 import { nextScheduleSlots } from "./schedule.js";
 import { composeSocialImage } from "./social-image.js";
 import { deriveImageCopy } from "./social-image-layout.js";
+import { addMarketHashtags } from "./market-localization.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -26,7 +27,7 @@ function dashboard(authenticated=false){return new Response(`<!doctype html><htm
 <section class="card"><h2>AI image test</h2><p class="muted">Generate an original image using Cloudflare Workers AI. Image storage uses the configured Supabase Storage bucket.</p><p id="storageStatus" class="muted">Storage status not checked.</p><input id="imagePrompt" placeholder="Describe an original image based on a current trend"><button onclick="generateImage()">Generate test image</button><p id="imageMsg" class="muted"></p><div id="assetList" class="muted"></div></section>
 <section class="card"><h2>Generate content drafts</h2><p class="muted">Select how many upcoming trend-based drafts to prepare. Each draft uses AI text and image generation.</p><select id="draftCount" style="max-width:160px"><option value="1">1 draft</option><option value="2">2 drafts</option><option value="3">3 drafts</option><option value="6">Up to 6 drafts</option><option value="12">Up to 12 drafts</option></select><button onclick="createDrafts()">Generate drafts</button><p id="draftMsg" class="muted"></p></section>
 <section class="card"><h2>Publishing recovery</h2><p class="muted">Failed or uncertain attempts need manual verification. Never retry an uncertain Facebook upload until you confirm it is absent from your Page.</p><div id="recoveryList" class="muted">Loading recovery status…</div></section>
-<section class="card"><h2>Daily schedule</h2><p class="muted">Default anchor 06:00 IST; twelve slots repeat every two hours.</p><div id="scheduleSlots">Loading next posting times…</div></section>
+<section class="card"><h2>Daily schedule</h2><p class="muted">Default anchor 11:30 IST (06:00 UTC); two-hour slots cover Tier-1 evening windows across North America, the UK, Australia and New Zealand.</p><div id="scheduleSlots">Loading next posting times…</div></section>
 <section class="card"><h2>Recent posts</h2><div style="overflow:auto"><table><thead><tr><th>Image</th><th>Scheduled</th><th>Status</th><th>Caption</th><th>Action</th></tr></thead><tbody id="posts"><tr><td colspan="3">Loading…</td></tr></tbody></table></div></section>
 <section class="note"><b>Automatic publishing is OFF.</b><br>Trend-based draft generation, admin approval, and the guarded Meta photo-publishing adapter are implemented. Configure Supabase and Meta credentials, test a real Page publish, and verify recovery before enabling the scheduler.</section></div>
 <script>
@@ -373,7 +374,9 @@ async function reconcilePost(request:Request,env:Env):Promise<Response>{
   if(!settings)return json({error:"Schedule settings are missing"},503);
   const candidates=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
   const occupied=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE status IN ('draft','queued','publishing','published') AND scheduled_at>=?").bind(new Date().toISOString()).all<{scheduled_at:string}>();
-  const used=new Set(occupied.results.map(x=>x.scheduled_at)),slot=candidates.find(x=>!used.has(x));
+  const occupiedTimes=occupied.results.map(x=>Date.parse(x.scheduled_at)).filter(Number.isFinite);
+  const minGapMs=settings.interval_hours*3600000;
+  const slot=candidates.find(candidate=>occupiedTimes.every(time=>Math.abs(Date.parse(candidate)-time)>=minGapMs));
   if(!slot)return json({error:"No free upcoming schedule slot is available. Try again after a slot opens."},409);
   const result=await env.DB.prepare("UPDATE posts SET status='queued',scheduled_at=?,last_error=NULL WHERE id=? AND status='failed'").bind(slot,post.id).run();
   if(!result.meta.changes)return json({error:"Post status changed; refresh and try again"},409);
@@ -503,8 +506,10 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  if(!settings)return json({error:"Schedule settings are missing"},503);
  const slots=nextScheduleSlots(new Date(),settings.timezone,settings.schedule_anchor,settings.interval_hours,settings.posts_per_day);
  const existing=await env.DB.prepare("SELECT scheduled_at FROM posts WHERE scheduled_at>=? AND status!='cancelled' ORDER BY scheduled_at").bind(new Date().toISOString()).all<{scheduled_at:string}>();
- const occupied=new Set(existing.results.map(x=>x.scheduled_at));
- const available=slots.filter(x=>!occupied.has(x)).slice(0,count);
+ const occupiedTimes=existing.results.map(x=>Date.parse(x.scheduled_at)).filter(Number.isFinite);
+ const minGapMs=settings.interval_hours*3600000;
+ // Do not interleave the new anchor with already queued posts on the old anchor.
+ const available=slots.filter(slot=>occupiedTimes.every(time=>Math.abs(Date.parse(slot)-time)>=minGapMs)).slice(0,count);
  if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
  const feed=await fetchGoogleTrends(env),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
@@ -551,7 +556,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  for(let i=0;i<planned.length&&created.length<available.length;i++){
   const {market,trend}=planned[i],targetCountry=market.code;
   const topicId=crypto.randomUUID(),postId=crypto.randomUUID();
-  const prompt="Create a value-first Facebook post primarily for people in "+market.name+" (target market "+market.code+", Tier "+market.tier+"). Write the caption naturally in "+market.language+" and localize genuinely using "+market.spelling+", local everyday examples and references where relevant, "+market.units+", and "+market.currency+" only when money is relevant. Never force a local reference or invent a currency conversion. Keep image_headline and image_takeaway in concise, clear English because the artwork typography uses a Latin font. Topic: "+trend.topic+". This topic appeared in Google Trends for these markets: "+(trend.regions||[]).join(", ")+". Treat this as a search signal, not proof of broad popularity. Make the post useful, accurate and enjoyable for the target market. Do not invent statistics, quotes, dates, causes, predictions, medical/financial/legal advice, or breaking-news details. Use only well-established context you can state confidently; if the trend is ambiguous or too recent to explain safely, give a clearly framed context question or a timeless practical takeaway rather than guessing. Return JSON only with string keys caption, image_headline, image_takeaway, image_prompt. caption: 180–350 characters in the target language; open with a natural curiosity hook, explain one accurate and useful point, add a practical implication or surprising context, then end with one genuine discussion question; max two relevant hashtags; no engagement bait, fake urgency, or unsupported claims. image_headline: 4–8 punchy English words, ideally under 45 characters, accurate and curiosity-led. image_takeaway: one concrete useful insight in 5–10 English words, under 65 characters, understandable without the caption; avoid vague slogans. image_prompt: under 450 characters; original colourful editorial cartoon / polished 3D illustration that visually explains the idea with one expressive focal scene, a clever visual metaphor, a little humour or emotional warmth, strong contrast and uncluttered composition. Show the actual concept, not a generic globe/phone/robot unless relevant. No embedded text, letters, logos, celebrities, copyrighted characters, misleading imagery, or real-person likenesses. No placeholders.";
+  const prompt="Create a value-first Facebook post primarily for people in "+market.name+" (target market "+market.code+", Tier "+market.tier+"). Write the caption naturally in "+market.language+" and localize genuinely using "+market.spelling+", local everyday examples and references where relevant, "+market.units+", and "+market.currency+" only when money is relevant. Never force a local reference or invent a currency conversion. Keep image_headline and image_takeaway in concise, clear English because the artwork typography uses a Latin font. Topic: "+trend.topic+". This topic appeared in Google Trends for these markets: "+(trend.regions||[]).join(", ")+". Treat this as a search signal, not proof of broad popularity. Make the post useful, accurate and enjoyable for the target market. Do not invent statistics, quotes, dates, causes, predictions, medical/financial/legal advice, or breaking-news details. Use only well-established context you can state confidently; if the trend is ambiguous or too recent to explain safely, give a clearly framed context question or a timeless practical takeaway rather than guessing. Return JSON only with string keys caption, image_headline, image_takeaway, image_prompt. caption: 180–350 characters in the target language; open with a natural curiosity hook, explain one accurate and useful point, add a practical implication or surprising context, then end with one genuine discussion question; one relevant topic hashtag; a market-specific country hashtag is added automatically. No engagement bait, fake urgency, or unsupported claims. image_headline: 4–8 punchy English words, ideally under 45 characters, accurate and curiosity-led. image_takeaway: one concrete useful insight in 5–10 English words, under 65 characters, understandable without the caption; avoid vague slogans. image_prompt: under 450 characters; original colourful editorial cartoon / polished 3D illustration that visually explains the idea with one expressive focal scene, a clever visual metaphor, a little humour or emotional warmth, strong contrast and uncluttered composition. Show the actual concept, not a generic globe/phone/robot unless relevant. No embedded text, letters, logos, celebrities, copyrighted characters, misleading imagery, or real-person likenesses. No placeholders.";
   let caption="",imageHeadline="",imageTakeaway="",imagePrompt="",usedCaptionFallback=false,lastCaptionError:unknown=null;
   for(let attempt=0;attempt<2&&!caption;attempt++){
    try{
@@ -583,6 +588,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
    imagePrompt="A colorful original editorial cartoon / polished 3D explainer illustration about "+displayTopic+". One clear visual metaphor, expressive character, warm humour, strong composition, no text, logos, real people or copyrighted material.";
    if(caption.length>700||imagePrompt.length>700)throw new Error("Trend topic is too long for safe fallback content: "+String(lastCaptionError||"invalid model response"));
   }
+  caption=addMarketHashtags(caption,targetCountry);
   let image:{bytes:Uint8Array;hash:string}|null=null;
   for(let imageAttempt=0;imageAttempt<2&&!image;imageAttempt++){
    try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."),imageHeadline,imageTakeaway,caption);}
