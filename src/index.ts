@@ -10,6 +10,7 @@ import { buildPageFactoryCyclePlan } from "./page-factory-cycle.js";
 import { nextPageFactorySlot, validatePageFactorySchedule } from "./page-factory-queue.js";
 import { researchPageFactorySources, validateGeneratedPageFactoryPost } from "./page-factory-content.js";
 import { summarizePageFactoryAnalytics } from "./page-factory-analytics.js";
+import { summarizePageFactoryQueue } from "./page-factory-health.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -254,6 +255,23 @@ export default {
    if(!/^[A-Za-z0-9_-]{1,128}$/.test(pageId))return json({error:"A valid page_id is required"},400);
    const {results}=await env.DB.prepare("SELECT q.id,q.page_id,p.page_name,q.asset_id,m.object_key,q.caption,q.content_topic,q.source_title,q.source_url,q.source_published_at,q.research_checked_at,q.scheduled_at,q.status,q.attempts,q.meta_post_id,q.last_error,q.created_at,q.published_at FROM page_factory_queue q JOIN facebook_pages p ON p.id=q.page_id JOIN media_assets m ON m.id=q.asset_id WHERE q.page_id=? ORDER BY q.scheduled_at DESC LIMIT 100").bind(pageId).all();
    return json({queue:results});
+  }
+  if(path==="/api/page-factory/queue/health"&&request.method==="GET"){
+   const pageId=url.searchParams.get("page_id")||"";
+   if(!/^[A-Za-z0-9_-]{1,128}$/.test(pageId))return json({error:"A valid page_id is required"},400);
+   const page=await env.DB.prepare("SELECT p.id,p.page_name FROM facebook_pages p JOIN page_brand_profiles b ON b.page_id=p.id WHERE p.id=?").bind(pageId).first<{id:string;page_name:string}>();
+   if(!page)return json({error:"A branded Page Factory Page is required"},404);
+   if(page.page_name.trim().toLowerCase()==="trendspark")return json({error:"TrendSpark is excluded from Page Factory queue health monitoring"},409);
+   const counts=await env.DB.prepare("SELECT status,COUNT(*) AS total FROM page_factory_queue WHERE page_id=? GROUP BY status").bind(pageId).all<{status:string;total:number}>();
+   const countMap:Record<string,number>={queued:0,publishing:0,published:0,failed:0,cancelled:0};
+   for(const row of counts.results)if(row.status in countMap)countMap[row.status]=Number(row.total)||0;
+   const {results:activeItems}=await env.DB.prepare("SELECT q.id,q.status,q.attempts,q.scheduled_at,q.last_error,CASE WHEN q.status='publishing' AND started.started_at IS NOT NULL THEN CAST((julianday('now')-julianday(started.started_at))*1440 AS INTEGER) WHEN q.status='queued' AND q.scheduled_at<=CURRENT_TIMESTAMP THEN CAST((julianday('now')-julianday(q.scheduled_at))*1440 AS INTEGER) ELSE NULL END AS age_minutes,CASE WHEN q.status='publishing' AND started.started_at IS NOT NULL THEN 'publish_started' ELSE NULL END AS age_source FROM page_factory_queue q LEFT JOIN (SELECT queue_id,MAX(created_at) AS started_at FROM page_factory_publish_events WHERE event='publishing_started' GROUP BY queue_id) started ON started.queue_id=q.id WHERE q.page_id=? AND q.status IN ('queued','publishing','failed') ORDER BY q.created_at DESC LIMIT 200").bind(pageId).all<{id:string;status:string;attempts:number;scheduled_at:string;last_error:string|null;age_minutes:number|null;age_source:"publish_started"|null}>();
+   const calculated=summarizePageFactoryQueue(activeItems);
+   const summary={...calculated,total:Object.values(countMap).reduce((sum,value)=>sum+value,0),...countMap};
+   const stalePublishing=activeItems.filter(item=>item.status==="publishing"&&item.age_minutes!==null&&item.age_minutes>=20);
+   const unknownAgePublishing=activeItems.filter(item=>item.status==="publishing"&&item.age_minutes===null);
+   const failedItems=activeItems.filter(item=>item.status==="failed").slice(0,20);
+   return json({page,summary,stale_publishing:stalePublishing,unknown_age_publishing:unknownAgePublishing,failed_items:failedItems,policy:{stale_after_minutes:20,automatic_retry:false,automatic_status_change:false,reason:"A timed-out Facebook request can have succeeded remotely. Verify the Page post before any retry to prevent duplicates."},checked_at:new Date().toISOString()});
   }
   if(path==="/api/page-factory/queue/settings"&&request.method==="POST"){
    const body=await request.json().catch(()=>({})) as {page_id?:string;timezone?:string;posting_times?:unknown;posts_per_day?:number;auto_publish?:boolean;auto_generate?:boolean;queue_target_depth?:number};
@@ -710,6 +728,7 @@ async function processDuePageFactoryQueue(env:Env){
 async function publishPageFactoryQueueItem(env:Env,id:string){
  const claim=await env.DB.prepare("UPDATE page_factory_queue SET status='publishing',attempts=attempts+1 WHERE id=? AND status='queued'").bind(id).run();
  if(!claim.meta.changes)return;
+ await env.DB.prepare("INSERT INTO page_factory_publish_events(queue_id,event,detail) VALUES(?,'publishing_started',?)").bind(id,"Publishing attempt claimed by the scheduled worker at "+new Date().toISOString()).run();
  const post=await env.DB.prepare("SELECT q.id,q.page_id,q.caption,q.attempts,m.object_key,m.mime_type,f.page_access_token_enc,p.page_name FROM page_factory_queue q JOIN facebook_pages f ON f.id=q.page_id JOIN page_brand_profiles b ON b.page_id=q.page_id JOIN facebook_pages p ON p.id=q.page_id JOIN media_assets m ON m.id=q.asset_id WHERE q.id=?").bind(id).first<{id:string;page_id:string;caption:string;attempts:number;object_key:string;mime_type:string;page_access_token_enc:string;page_name:string}>();
  if(!post||post.page_name.trim().toLowerCase()==="trendspark"||post.mime_type!=="image/png"||!post.object_key.startsWith("generated/page-factory/"+post.page_id+"/")){
   await env.DB.prepare("UPDATE page_factory_queue SET status='failed',last_error='Page-specific branded asset or connected Page is invalid' WHERE id=? AND status='publishing'").bind(id).run();
