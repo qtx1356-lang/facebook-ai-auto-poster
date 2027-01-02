@@ -43,3 +43,13 @@ test("rejects invalid schedule configuration", () => {
   assert.throws(() => nextScheduleSlots(new Date("2026-12-31T00:00:00.000Z"), "Not/A_Time", "06:00", 2, 12));
   assert.throws(() => nextScheduleSlots(new Date("2026-12-31T00:00:00.000Z"), "UTC", "06:00", 0, 6));
 });
+
+test("Tier-1 optimized anchor starts at 06:00 UTC and keeps two-hour cadence", () => {
+  const slots = nextScheduleSlots(new Date("2027-01-02T00:00:00.000Z"), "Asia/Kolkata", "11:30", 2, 12);
+  assert.equal(slots[0], "2027-01-02T06:00:00.000Z");
+  assert.equal(slots[1], "2027-01-02T08:00:00.000Z");
+  assert.equal(slots[11], "2027-01-03T04:00:00.000Z");
+  for (let i = 1; i < slots.length; i++) {
+    assert.equal(Date.parse(slots[i]) - Date.parse(slots[i - 1]), 2 * 3600000);
+  }
+});
