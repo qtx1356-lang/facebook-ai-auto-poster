@@ -2,6 +2,7 @@ import { nextScheduleSlots } from "./schedule.js";
 import { composeSocialImage } from "./social-image.js";
 import { deriveImageCopy } from "./social-image-layout.js";
 import { addMarketHashtags } from "./market-localization.js";
+import { isNearDuplicateCaption } from "./content-quality.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -29,7 +30,7 @@ function dashboard(authenticated=false){return new Response(`<!doctype html><htm
 <section class="card"><h2>Publishing recovery</h2><p class="muted">Failed or uncertain attempts need manual verification. Never retry an uncertain Facebook upload until you confirm it is absent from your Page.</p><div id="recoveryList" class="muted">Loading recovery status…</div></section>
 <section class="card"><h2>Daily schedule</h2><p class="muted">Default anchor 11:30 IST (06:00 UTC); two-hour slots cover Tier-1 evening windows across North America, the UK, Australia and New Zealand.</p><div id="scheduleSlots">Loading next posting times…</div></section>
 <section class="card"><h2>Recent posts</h2><div style="overflow:auto"><table><thead><tr><th>Image</th><th>Scheduled</th><th>Status</th><th>Caption</th><th>Action</th></tr></thead><tbody id="posts"><tr><td colspan="3">Loading…</td></tr></tbody></table></div></section>
-<section class="note"><b>Automatic publishing is OFF.</b><br>Trend-based draft generation, admin approval, and the guarded Meta photo-publishing adapter are implemented. Configure Supabase and Meta credentials, test a real Page publish, and verify recovery before enabling the scheduler.</section></div>
+<section class="note"><b>Publishing is controlled by the live Page and scheduler settings.</b><br>Automatic queueing and publishing run only when enabled in the production database and required Meta and storage connections are ready. A one-time test post does not change that setting.</section></div>
 <script>
 function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>c==="&"?"&amp;":c==="<"?"&lt;":c===">"?"&gt;":c.charCodeAt(0)===34?"&quot;":"&#39;")}
 async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'content-type':'application/json',...(opts.headers||{})}});let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||('Request failed '+r.status));return d}
@@ -56,9 +57,9 @@ export default {
   if(path==="/facebook/test-publish"&&request.method==="GET"){
    const session=await getSession(request,env);
    const page=session?'<button id="publish" style="padding:14px 18px;background:#2563eb;color:white;border:0;border-radius:9px;font-size:16px">Publish one test post</button>':'<a href="/" style="color:#93c5fd">Sign in securely first</a>';
-   return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>TrendSpark test publish</title><body style="font:16px system-ui;background:#0b1020;color:#eef2ff;padding:24px;max-width:620px;margin:auto"><h2>TrendSpark · One-time publishing test</h2><p>This creates one clearly labelled test image post on your connected Facebook Page. Automatic publishing remains OFF.</p>'+page+'<p id="status" role="status"></p><script>const b=document.getElementById("publish");if(b)b.onclick=async()=>{b.disabled=true;document.getElementById("status").textContent="Creating and publishing the one-time test post…";try{const r=await fetch("/api/facebook/test-publish",{method:"POST"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Publishing test failed");document.getElementById("status").textContent=d.message||("Test post status: "+d.status)}catch(e){document.getElementById("status").textContent=e.message;b.disabled=false}}</script></body>',{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+   return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>TrendSpark test publish</title><body style="font:16px system-ui;background:#0b1020;color:#eef2ff;padding:24px;max-width:620px;margin:auto"><h2>TrendSpark · One-time publishing test</h2><p>This creates one clearly labelled test image post on your connected Facebook Page. This one-time test does not change the automatic publishing setting.</p>'+page+'<p id="status" role="status"></p><script>const b=document.getElementById("publish");if(b)b.onclick=async()=>{b.disabled=true;document.getElementById("status").textContent="Creating and publishing the one-time test post…";try{const r=await fetch("/api/facebook/test-publish",{method:"POST"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Publishing test failed");document.getElementById("status").textContent=d.message||("Test post status: "+d.status)}catch(e){document.getElementById("status").textContent=e.message;b.disabled=false}}</script></body>',{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
   }
-  if(path==="/api/health")return json({ok:true,service:"facebook-ai-auto-poster",scheduler:"cron-enabled",publishing:"disabled-until-setup"});
+  if(path==="/api/health")return json({ok:true,service:"facebook-ai-auto-poster",scheduler:"cron-enabled",publishing:"configured-by-database"});
   if(path==="/auth/confirm"&&request.method==="GET")return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verifying sign-in</title><body style="font:16px system-ui;background:#0b1020;color:#eef2ff;padding:24px"><h2>Verifying secure sign-in…</h2><p id="loginmsg">Please wait.</p><script>async function verify(){const h=new URLSearchParams(location.hash.slice(1));const token=h.get('access_token');if(!token||!['magiclink','signup','email'].includes(h.get('type'))){document.getElementById('loginmsg').textContent='Invalid or expired link. Return to the dashboard and request a new one.';return}try{const r=await fetch('/api/auth/confirm',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({access_token:token})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Verification failed');location.replace('/')}catch(e){document.getElementById('loginmsg').textContent=e.message}}</script><script>verify()</script></body>`,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}}); 
   if(path==="/api/auth/request-link"&&request.method==="POST")return requestMagicLink(request,env);
   if(path==="/api/auth/confirm"&&request.method==="POST")return confirmMagicLink(request,env);
@@ -508,6 +509,8 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const available=slots.filter(slot=>occupiedTimes.every(time=>Math.abs(Date.parse(slot)-time)>=60_000)).slice(0,count);
  if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
  const feed=await fetchGoogleTrends(env),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
+  const recentCaptions=await env.DB.prepare("SELECT caption FROM posts WHERE created_at>=datetime('now','-30 days') AND status!='cancelled' ORDER BY created_at DESC LIMIT 120").all<{caption:string}>();
+  const recentCaptionTexts=recentCaptions.results.map(x=>x.caption).filter(Boolean);
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
  const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:Number(x.international_score)||trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
  const targetCountries=[
@@ -585,6 +588,11 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
    if(caption.length>700||imagePrompt.length>700)throw new Error("Trend topic is too long for safe fallback content: "+String(lastCaptionError||"invalid model response"));
   }
   caption=addMarketHashtags(caption,targetCountry);
+  if(isNearDuplicateCaption(caption,recentCaptionTexts)){
+   console.warn("Skipping repetitive TrendSpark copy to protect feed quality",trend.topic);
+   continue;
+  }
+  recentCaptionTexts.push(caption);
   let image:{bytes:Uint8Array;hash:string}|null=null;
   for(let imageAttempt=0;imageAttempt<2&&!image;imageAttempt++){
    try{image=await generateImageBytes(env,imagePrompt+(imageAttempt===0?"":" Create a simpler, clearly different visual composition."),imageHeadline,imageTakeaway,caption);}
