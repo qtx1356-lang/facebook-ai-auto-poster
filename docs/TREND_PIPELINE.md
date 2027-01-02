@@ -45,7 +45,7 @@ The scheduler assigns future slots and avoids exact-time collisions. Cron publis
 - Record provider, request correlation ID, response code and redacted errors. Never log access tokens.
 
 ## Metrics and learning
-Track reach, impressions, reactions, comments, shares, link clicks (when available) and post age. Use Page-level results to compare markets, topics and visual formats. Prefer actual audience response over generic posting-time advice; do not promise viral reach or monetization.
+A scheduled Worker task stores one read-only snapshot per active Page per day in D1, independent of dashboard use. Each snapshot covers the prior 30 days of Page-level insights and up to 25 recent published posts, including available post media views, unique viewers, clicks, reactions, comments and shares. Meta may withhold individual metrics or demographic breakdowns based on Page eligibility, permissions, post ownership or API availability; unavailable values are stored as explicit per-metric errors rather than fabricated zeros. The collector is throttled to one attempt per 24 hours and stores no access tokens. Use snapshots to compare actual audience response by topic, format and posting window; do not promise viral reach or monetization. Meta's current Graph API v27 Insights reference lists `page_media_view` and `post_media_view` as current media-view metrics and marks older post-impression metrics deprecated above v25: https://developers.facebook.com/docs/graph-api/reference/insights/
 
 ## References
 - Meta, [Rewarding Original Creators on Facebook](https://about.fb.com/news/2026/03/rewarding-original-creators-on-facebook/) (March 2026).

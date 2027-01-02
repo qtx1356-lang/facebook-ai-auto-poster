@@ -50,6 +50,50 @@ async function load(){const [h,c,p,pg,sc,ready]=await Promise.all([api('/api/hea
 document.getElementById('state').textContent=h.ok?'API online':'API unavailable';document.getElementById('count').textContent=c.posts_per_day??12;document.getElementById('interval').textContent='Flexible · no fixed gap';document.getElementById('tz').textContent=c.timezone??'Asia/Kolkata';document.getElementById('mode').textContent=c.auto_publish?'Automatic':'Safe / off';document.getElementById('scheduleSlots').textContent=sc.slots.map(x=>new Date(x).toLocaleString()).join('  ·  ');const rows=(p.posts||[]).map(x=>'<tr><td><img src="/api/images/view?key='+encodeURIComponent(x.image_key)+'" alt="Post image" width="72" height="72" style="object-fit:cover;border-radius:8px"></td><td>'+new Date(x.scheduled_at).toLocaleString()+'</td><td>'+x.status+'</td><td>'+String(x.caption||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</td><td>'+(x.status==='draft'?'<button onclick="approvePost(\''+escapeHtml(x.id)+'\')">Approve</button>':'')+'</td></tr>').join('');document.getElementById('posts').innerHTML=rows||'<tr><td colspan="5">No posts queued yet.</td></tr>';document.getElementById('pageStatus').textContent=pg.pages.length?pg.pages.filter(x=>x.is_active).map(x=>x.page_name+' (active)').join(', ')||pg.pages.length+' Page(s) connected':'No Facebook Page connected yet';document.getElementById('pageSelect').innerHTML='<option value="">Choose a connected Page</option>'+pg.pages.map(x=>'<option value="'+escapeHtml(x.id)+'">'+escapeHtml(x.page_name)+(x.is_active?' — active':'')+'</option>').join('');await loadAssets();await loadStorage();}
 async function boot(){try{await api('/api/me');document.getElementById('login').style.display='none';document.getElementById('app').style.display='block';await load()}catch{document.getElementById('login').style.display='block';document.getElementById('app').style.display='none'}}async function completeMagicLink(){const hash=new URLSearchParams(location.hash.slice(1));const token=hash.get('access_token');const type=hash.get('type');if(!token||!['magiclink','signup','email'].includes(type))return;const msg=document.getElementById('loginmsg');if(msg)msg.textContent='Verifying your secure sign-in link…';try{await api('/api/auth/confirm',{method:'POST',body:JSON.stringify({access_token:token})});history.replaceState(null,'',location.pathname);await boot()}catch(e){if(msg)msg.textContent=e.message||'This sign-in link is invalid or expired. Request a new one.'}}const loginForm=document.getElementById('loginForm');if(loginForm){loginForm.addEventListener('submit',requestMagicLink);const status=document.getElementById('loginmsg');if(status)status.textContent='Ready. Enter your admin email to receive a sign-in link.'}else{console.error('Login form was not found')}window.requestMagicLink=requestMagicLink;const metaRedirect=document.getElementById('metaRedirectUri');if(metaRedirect)metaRedirect.textContent=location.origin+'/auth/facebook/callback';boot();if(location.pathname==='/auth/confirm')completeMagicLink();
 </script></body></html>`,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}})}
+ async function collectPerformanceSnapshot(env:Env){
+ const state=await env.DB.prepare("UPDATE performance_collection_state SET last_attempt_at=CURRENT_TIMESTAMP WHERE id=1 AND (last_attempt_at IS NULL OR last_attempt_at<=datetime('now','-1 day'))").run();
+ if(!state.meta.changes)return;
+ try{
+  const page=await env.DB.prepare("SELECT id,page_name,page_access_token_enc FROM facebook_pages WHERE is_active=1 LIMIT 1").first<{id:string;page_name:string;page_access_token_enc:string}>();
+  if(!page)throw new Error("No active Facebook Page");
+  if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32||!metaAppId(env)||!metaAppSecret(env))throw new Error("Meta credentials or token-encryption key are not configured");
+  const pageToken=await decryptToken(page.page_access_token_enc,env.SESSION_SECRET);
+  const debugUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/debug_token");
+  debugUrl.searchParams.set("input_token",pageToken);debugUrl.searchParams.set("access_token",metaAppId(env)+"|"+metaAppSecret(env));
+  const debug=await graphRequest(debugUrl.toString()),token=debug.data||{};
+  const scopes=Array.isArray(token.scopes)?token.scopes.map((x:unknown)=>String(x)):[];
+  if(token.is_valid!==true)throw new Error("Facebook Page token is invalid");
+  if(!scopes.includes("read_insights"))throw new Error("The Page token is missing read_insights permission");
+  const since=Math.floor(Date.now()/1000)-30*24*60*60,until=Math.floor(Date.now()/1000);
+  const metricNames=["page_follows","page_post_engagements","page_media_view","page_total_media_view_unique","page_fans_country"];
+  const pageMetrics:Record<string,unknown>={};
+  await Promise.all(metricNames.map(async metric=>{
+   const u=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id)+"/insights");
+   u.searchParams.set("metric",metric);u.searchParams.set("period","day");u.searchParams.set("since",String(since));u.searchParams.set("until",String(until));u.searchParams.set("access_token",pageToken);
+   try{const result=await graphRequest(u.toString());pageMetrics[metric]={ok:true,data:result.data||[]};}
+   catch(error){pageMetrics[metric]={ok:false,error:error instanceof Error?error.message.slice(0,200):"Metric unavailable"};}
+  }));
+  const postsUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id)+"/published_posts");
+  postsUrl.searchParams.set("fields","id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)");
+  postsUrl.searchParams.set("since",String(since));postsUrl.searchParams.set("limit","25");postsUrl.searchParams.set("access_token",pageToken);
+  const postsResult=await graphRequest(postsUrl.toString()),rows=Array.isArray(postsResult.data)?postsResult.data:[];
+  const posts=await Promise.all(rows.map(async(post:any)=>{
+   const insightsUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(String(post.id))+"/insights");
+   insightsUrl.searchParams.set("metric","post_media_view,post_total_media_view_unique,post_clicks,post_reactions_by_type_total");
+   insightsUrl.searchParams.set("period","lifetime");insightsUrl.searchParams.set("access_token",pageToken);
+   let postInsights:unknown={available:false};
+   try{const result=await graphRequest(insightsUrl.toString());postInsights={available:true,data:result.data||[]};}
+   catch(error){postInsights={available:false,error:error instanceof Error?error.message.slice(0,180):"Post insights unavailable"};}
+   return {id:post.id,message:post.message||"",created_time:post.created_time||null,permalink_url:post.permalink_url||null,shares:post.shares?.count??0,reactions:post.likes?.summary?.total_count??null,comments:post.comments?.summary?.total_count??null,insights:postInsights};
+  }));
+  await env.DB.prepare("INSERT INTO performance_snapshots(page_id,page_name,captured_at,window_days,page_metrics_json,posts_json,posts_returned,posts_has_more) VALUES(?,?,CURRENT_TIMESTAMP,30,?,?,?,?)").bind(page.id,page.page_name,JSON.stringify(pageMetrics),JSON.stringify(posts),posts.length,!!postsResult.paging?.next?1:0).run();
+  await env.DB.prepare("UPDATE performance_collection_state SET last_success_at=CURRENT_TIMESTAMP,last_error=NULL WHERE id=1").run();
+ }catch(error){
+  const message=(error instanceof Error?error.message:"Performance collection failed").slice(0,500);
+  await env.DB.prepare("UPDATE performance_collection_state SET last_error=? WHERE id=1").bind(message).run();
+  console.error("TrendSpark performance snapshot failed",message);
+ }
+}
 export default {
  async fetch(request:Request,env:Env):Promise<Response>{
   const url=new URL(request.url),path=url.pathname;
@@ -194,7 +238,7 @@ export default {
   }
   return json({error:"Not found"},404);
  },
- async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{await env.DB.prepare("UPDATE auto_queue_state SET last_cron_at=CURRENT_TIMESTAMP WHERE id=1").run();}catch(error){console.error("TrendSpark cron heartbeat failed",error instanceof Error?error.message:"unknown error");}const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env)]);const failures=results.filter((result):result is PromiseRejectedResult=>result.status==="rejected").map(result=>result.reason instanceof Error?result.reason.message:"unknown scheduled task error");if(failures.length)console.error("TrendSpark scheduled task failed",failures.join("; ").slice(0,700));await env.DB.prepare("UPDATE auto_queue_state SET last_cron_error=? WHERE id=1").bind(failures.length?failures.join("; ").slice(0,700):null).run().catch(error=>console.error("TrendSpark cron status update failed",error instanceof Error?error.message:"unknown error"));})());}
+async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{await env.DB.prepare("UPDATE auto_queue_state SET last_cron_at=CURRENT_TIMESTAMP WHERE id=1").run();}catch(error){console.error("TrendSpark cron heartbeat failed",error instanceof Error?error.message:"unknown error");}const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env),collectPerformanceSnapshot(env)]);const failures=results.filter((result):result is PromiseRejectedResult=>result.status==="rejected").map(result=>result.reason instanceof Error?result.reason.message:"unknown scheduled task error");if(failures.length)console.error("TrendSpark scheduled task failed",failures.join("; ").slice(0,700));await env.DB.prepare("UPDATE auto_queue_state SET last_cron_error=? WHERE id=1").bind(failures.length?failures.join("; ").slice(0,700):null).run().catch(error=>console.error("TrendSpark cron status update failed",error instanceof Error?error.message:"unknown error"));})());}
 };
 async function testPublish(_request:Request,env:Env):Promise<Response>{
  try{
