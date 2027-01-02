@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS reel_posts (
  meta_video_id TEXT,
  last_error TEXT,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
- published_at TEXT
+ published_at TEXT,
+ attempts INTEGER NOT NULL DEFAULT 0,
+ scheduled_at TEXT
 );
 CREATE INDEX IF NOT EXISTS reel_posts_status_created_idx ON reel_posts(status, created_at DESC);
