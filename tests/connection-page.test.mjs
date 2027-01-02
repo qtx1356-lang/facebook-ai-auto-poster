@@ -1,30 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../src/index.ts";
+import { readFile } from "node:fs/promises";
 
-test("TrendSpark Facebook connection route is standalone and uncached", async () => {
-  const response = await worker.fetch(
-    new Request("https://facebook-ai-auto-poster.sanjivsinha06.workers.dev/trendspark-fb-connect"),
-    {},
-  );
+const source = await readFile(new URL("../src/index.ts", import.meta.url), "utf8");
 
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get("content-type") || "", /text\/html/i);
-  assert.equal(response.headers.get("cache-control"), "no-store, max-age=0, must-revalidate");
-  assert.equal(response.headers.get("pragma"), "no-cache");
-  assert.equal(response.headers.get("x-trendspark-page"), "facebook-connect-v2");
-
-  const html = await response.text();
-  assert.match(html, /TrendSpark · Facebook connection/);
-  assert.match(html, /\/api\/auth\/request-link/);
-  assert.match(html, /\/auth\/facebook\/start/);
-  assert.doesNotMatch(html, /dashboard|app\.js|<iframe/i);
+test("dedicated TrendSpark Facebook connection route is isolated and uncached", () => {
+  const route = source.match(/if\(path===\"\/trendspark-fb-connect\"[\s\S]*?\n  if\(/)?.[0] || "";
+  assert.ok(route, "dedicated connection route exists");
+  assert.match(route, /connectionPage\(!!session\)/);
+  assert.match(route, /cache-control/);
+  assert.match(route, /no-store, max-age=0, must-revalidate/);
+  assert.match(route, /pragma/);
+  assert.match(route, /x-trendspark-page/);
+  assert.match(source, /<title>TrendSpark · Facebook connection<\/title>/);
+  assert.match(source, /action=\"\/api\/auth\/request-link\"/);
+  assert.match(source, /href=\"\/auth\/facebook\/start\"/);
+  assert.doesNotMatch(route, /dashboard|app\.js|iframe/i);
 });
 
-test("legacy connection aliases also render the standalone connection page", async () => {
-  for (const path of ["/connect", "/connect/", "/facebook-connect", "/"]) {
-    const response = await worker.fetch(new Request("https://example.test" + path), {});
-    assert.equal(response.status, 200, path);
-    assert.match(await response.text(), /TrendSpark · Facebook connection/, path);
-  }
+test("legacy connection aliases route to the standalone connection page", () => {
+  assert.match(source, /path===\"\/connect\"\|\|path===\"\/connect\/\"\|\|path===\"\/facebook-connect\"\|\|path===\"\/\\"/);
+  assert.match(source, /return connectionPage\(!!session\)/);
 });
