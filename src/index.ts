@@ -3,6 +3,8 @@ import { composeSocialImage } from "./social-image.js";
 import { deriveImageCopy } from "./social-image-layout.js";
 import { addMarketHashtags } from "./market-localization.js";
 import { isNearDuplicateCaption } from "./content-quality.js";
+import { createPageBrandKit } from "./page-brand-kit.js";
+import { generatePageLogo, createPageCover } from "./page-brand-assets.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -199,6 +201,32 @@ export default {
   if(path==="/api/images/view"&&request.method==="GET"){const key=url.searchParams.get("key")||"";if(!/^generated\/[A-Za-z0-9-]+\.(?:jpg|png)$/.test(key))return json({error:"Invalid image key"},400);try{const bytes=await downloadSupabaseObject(env,key);return new Response(bytes,{headers:{"content-type":key.endsWith(".png")?"image/png":"image/jpeg","cache-control":"private, max-age=300","x-content-type-options":"nosniff"}});}catch(error){return json({error:error instanceof Error?error.message:"Image unavailable"},404);}}
   if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
   if(path==="/api/images/generate"&&request.method==="POST")return generateImage(request,env);
+  if(path==="/api/page-factory/brand/generate"&&request.method==="POST"){
+   const body=await request.json().catch(()=>({})) as {page_id?:string;niche_key?:string;niche_name?:string};
+   const pageId=String(body.page_id||"").trim(),nicheKey=String(body.niche_key||"").trim(),nicheName=String(body.niche_name||"").trim();
+   if(!pageId||!nicheKey||!nicheName)return json({error:"page_id, niche_key and niche_name are required"},400);
+   if(!env.AI||!supabaseStorageConfig(env))return json({error:"Workers AI and private Supabase Storage must be configured"},503);
+   const page=await env.DB.prepare("SELECT id,page_name FROM facebook_pages WHERE id=?").bind(pageId).first<{id:string;page_name:string}>();
+   if(!page)return json({error:"Connect this Facebook Page before generating its brand"},404);
+   if(page.page_name.trim().toLowerCase()==="trendspark")return json({error:"TrendSpark branding is protected and cannot be replaced by Page Factory"},409);
+   const existing=await env.DB.prepare("SELECT page_id FROM page_brand_profiles WHERE page_id=?").bind(pageId).first();
+   if(existing)return json({error:"This Page already has a brand profile; existing assets were left unchanged"},409);
+   try{
+    const kit=createPageBrandKit(nicheKey,nicheName,pageId);
+    const logo=await generatePageLogo(env.AI,kit.logoPrompt);
+    const cover=await createPageCover(logo,kit.brandColors);
+    await uploadSupabaseObject(env,kit.logoObjectKey,logo,"image/png");
+    await uploadSupabaseObject(env,kit.coverObjectKey,cover,"image/png");
+    const logoHash=await digestImageBytes(logo),coverHash=await digestImageBytes(cover);
+    await env.DB.prepare("INSERT INTO page_brand_profiles(page_id,niche_key,niche_name,brand_name,logo_object_key,cover_object_key,visual_style,brand_colors_json) VALUES(?,?,?,?,?,?,?,?)")
+     .bind(pageId,kit.nicheKey,kit.nicheName,kit.brandName,kit.logoObjectKey,kit.coverObjectKey,kit.visualStyle,JSON.stringify(kit.brandColors)).run();
+    await env.DB.batch([
+     env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),kit.logoObjectKey,kit.logoPrompt,"@cf/black-forest-labs/flux-1-schnell","image/png",logo.byteLength,[...new Uint8Array(logoHash)].map(x=>x.toString(16).padStart(2,"0")).join("")),
+     env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),kit.coverObjectKey,kit.coverPrompt,"@cf/black-forest-labs/flux-1-schnell + Resvg","image/png",cover.byteLength,[...new Uint8Array(coverHash)].map(x=>x.toString(16).padStart(2,"0")).join(""))
+    ]);
+    return json({ok:true,page_id:pageId,page_name:page.page_name,brand_name:kit.brandName,niche_key:kit.nicheKey,logo_object_key:kit.logoObjectKey,cover_object_key:kit.coverObjectKey,storage:"private",message:"Unique logo and cover assets generated and stored for this Page."},201);
+   }catch(error){return json({error:error instanceof Error?error.message:"Page brand generation failed"},502);}
+  }
   if(path==="/api/pages/select"&&request.method==="POST"){
    const body=await request.json() as {page_id?:string};if(!body.page_id)return json({error:"page_id is required"},400);
    const page=await env.DB.prepare("SELECT id FROM facebook_pages WHERE id=?").bind(body.page_id).first();if(!page)return json({error:"Page not found"},404);
