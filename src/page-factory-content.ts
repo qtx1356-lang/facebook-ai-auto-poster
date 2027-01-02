@@ -77,7 +77,7 @@ export function validateGeneratedPageFactoryPost(value: unknown): GeneratedPageF
   return { caption, headline, takeaway, imagePrompt };
 }
 
-export async function researchPageFactorySources(nicheName: string, fetcher: typeof fetch = fetch, now = new Date()) {
+export async function researchPageFactorySources(nicheName: string, fetcher: typeof fetch = fetch, now = new Date(), recentTitles: string[] = []) {
   const query = '"' + nicheName.trim().slice(0, 100) + '"';
   const url = new URL("https://news.google.com/rss/search");
   url.searchParams.set("q", query);
@@ -89,5 +89,5 @@ export async function researchPageFactorySources(nicheName: string, fetcher: typ
   });
   if (!response.ok) throw new Error("Niche research feed returned HTTP " + response.status);
   const xml = await response.text();
-  return selectPageFactorySources(parsePageFactorySources(xml, now));
+  return selectPageFactorySources(parsePageFactorySources(xml, now), recentTitles);
 }
