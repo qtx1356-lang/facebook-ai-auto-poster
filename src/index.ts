@@ -98,8 +98,7 @@ function connectionPage(authenticated:boolean){return new Response(`<!doctype ht
 export default {
  async fetch(request:Request,env:Env):Promise<Response>{
   const url=new URL(request.url),path=url.pathname;
-  if(path==="/connect"&&request.method==="GET"){const session=await getSession(request,env);return connectionPage(!!session);}
-  if(path==="/"&&request.method==="GET"){const session=await getSession(request,env);return dashboard(!!session);}
+  if((path==="/connect"||path==="/connect/"||path==="/facebook-connect"||path==="/")&&request.method==="GET"){const session=await getSession(request,env);return connectionPage(!!session);}
   if(path==="/facebook/test-publish"&&request.method==="GET"){
    const session=await getSession(request,env);
    const page=session?'<button id="publish" style="padding:14px 18px;background:#2563eb;color:white;border:0;border-radius:9px;font-size:16px">Publish one test post</button>':'<a href="/" style="color:#93c5fd">Sign in securely first</a>';
