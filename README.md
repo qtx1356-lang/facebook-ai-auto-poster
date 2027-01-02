@@ -59,7 +59,7 @@ Install Wrangler, create the D1 database, apply migrations 0001–0010, create t
 
 ## Infrastructure state (2027-01-01)
 - Cloudflare Worker `facebook-ai-auto-poster` is deployed and the passwordless email sign-in flow has been verified in production.
-- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC. Production schedule target: Asia/Kolkata, 11:30 anchor (06:00 UTC), 12 posts/day, 2-hour interval, region GLOBAL. The guarded D1 schedule upgrade preserves the existing auto-publish setting and does not rewrite queued posts.
+- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC. Production schedule: 12 posts/day across 07:00, 17:00 and 22:00 UTC windows, with four 15-minute slots per window. There is no fixed two-hour gap; the rolling 24-hour publishing cap remains. Legacy anchor/interval settings are retained for backward compatibility but do not determine the new slot times. In India (IST), these windows are 12:30–13:15, 22:30–23:15 and 03:30–04:15 the following day.
 - The private Supabase Storage bucket is configured in the Worker as `fb-auto-poster-media`; verify live bucket connectivity from the dashboard before generating images.
 - Keep the Meta Page connection and publishing readiness under background checks; never expose Page tokens or OAuth secrets.
 - The production database's automatic publishing setting is preserved separately from code deployment; the scheduler obeys its D1 value.
