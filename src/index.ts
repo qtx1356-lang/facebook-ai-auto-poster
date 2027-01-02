@@ -348,13 +348,16 @@ export default {
     await uploadSupabaseObject(env,kit.logoObjectKey,logo,"image/png");
     await uploadSupabaseObject(env,kit.coverObjectKey,cover,"image/png");
     const logoHash=await digestImageBytes(logo),coverHash=await digestImageBytes(cover);
-    await env.DB.prepare("INSERT INTO page_brand_profiles(page_id,niche_key,niche_name,brand_name,logo_object_key,cover_object_key,visual_style,brand_colors_json) VALUES(?,?,?,?,?,?,?,?)")
-     .bind(pageId,kit.nicheKey,kit.nicheName,kit.brandName,kit.logoObjectKey,kit.coverObjectKey,kit.visualStyle,JSON.stringify(kit.brandColors)).run();
-    await env.DB.batch([
-     env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),kit.logoObjectKey,kit.logoPrompt,"@cf/black-forest-labs/flux-1-schnell","image/png",logo.byteLength,[...new Uint8Array(logoHash)].map(x=>x.toString(16).padStart(2,"0")).join("")),
-     env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),kit.coverObjectKey,kit.coverPrompt,"@cf/black-forest-labs/flux-1-schnell + Resvg","image/png",cover.byteLength,[...new Uint8Array(coverHash)].map(x=>x.toString(16).padStart(2,"0")).join(""))
+    const logoId=crypto.randomUUID(),coverId=crypto.randomUUID();
+    const results=await env.DB.batch([
+     env.DB.prepare("INSERT INTO page_brand_profiles(page_id,niche_key,niche_name,brand_name,logo_object_key,cover_object_key,visual_style,brand_colors_json) VALUES(?,?,?,?,?,?,?,?)").bind(pageId,kit.nicheKey,kit.nicheName,kit.brandName,kit.logoObjectKey,kit.coverObjectKey,kit.visualStyle,JSON.stringify(kit.brandColors)),
+     env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(logoId,kit.logoObjectKey,kit.logoPrompt,"@cf/black-forest-labs/flux-1-schnell","image/png",logo.byteLength,[...new Uint8Array(logoHash)].map(x=>x.toString(16).padStart(2,"0")).join("")),
+     env.DB.prepare("INSERT INTO media_assets(id,object_key,prompt,model,mime_type,byte_size,sha256) VALUES(?,?,?,?,?,?,?)").bind(coverId,kit.coverObjectKey,kit.coverPrompt,"@cf/black-forest-labs/flux-1-schnell + Resvg","image/png",cover.byteLength,[...new Uint8Array(coverHash)].map(x=>x.toString(16).padStart(2,"0")).join("")),
+     env.DB.prepare("INSERT OR IGNORE INTO page_factory_page_settings(page_id,timezone,posting_times_json,posts_per_day,auto_publish,auto_generate,queue_target_depth) VALUES(?,'UTC','[\"09:00\",\"13:00\",\"18:00\"]',3,0,1,3)").bind(pageId),
+     env.DB.prepare("UPDATE page_factory_cycles SET facebook_page_id=?,status='branding_ready',last_error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=(SELECT id FROM page_factory_cycles WHERE niche_key=? AND status='awaiting_manual_page' ORDER BY cycle_month DESC LIMIT 1)").bind(pageId,kit.nicheKey)
     ]);
-    return json({ok:true,page_id:pageId,page_name:page.page_name,brand_name:kit.brandName,niche_key:kit.nicheKey,logo_object_key:kit.logoObjectKey,cover_object_key:kit.coverObjectKey,storage:"private",message:"Unique logo and cover assets generated and stored for this Page."},201);
+    const cycleLinked=Number(results[4]?.meta?.changes||0)>0;
+    return json({ok:true,page_id:pageId,page_name:page.page_name,brand_name:kit.brandName,niche_key:kit.nicheKey,logo_object_key:kit.logoObjectKey,cover_object_key:kit.coverObjectKey,storage:"private",auto_generate:true,auto_publish:false,queue_target_depth:3,cycle_linked:cycleLinked,message:"Unique branding saved. Automatic researched content generation is enabled with a three-post queue target; publishing remains OFF until Meta permissions are verified."},201);
    }catch(error){return json({error:error instanceof Error?error.message:"Page brand generation failed"},502);}
   }
   if(path==="/api/pages/select"&&request.method==="POST"){
