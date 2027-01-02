@@ -509,7 +509,7 @@ async function generateDraftQueueUnsafe(request:Request,env:Env,autoQueue=false)
  const available=slots.filter(slot=>occupiedTimes.every(time=>Math.abs(Date.parse(slot)-time)>=60_000)).slice(0,count);
  if(!available.length)return json({ok:true,created:0,message:"All upcoming schedule slots already have posts"});
  const feed=await fetchGoogleTrends(env),used=await env.DB.prepare("SELECT topic FROM trend_topics WHERE discovered_at>=datetime('now','-14 days')").all<{topic:string}>();
-  const recentCaptions=await env.DB.prepare("SELECT caption FROM posts WHERE created_at>=datetime('now','-30 days') AND status!='cancelled' ORDER BY created_at DESC LIMIT 120").all<{caption:string}>();
+  const recentCaptions=await env.DB.prepare("SELECT caption FROM posts WHERE created_at>=datetime('now','-30 days') AND status!='cancelled' ORDER BY created_at DESC LIMIT 400").all<{caption:string}>();
   const recentCaptionTexts=recentCaptions.results.map(x=>x.caption).filter(Boolean);
  const seen=new Set(used.results.map(x=>x.topic.toLowerCase()));
  const candidates=feed.trends.filter(x=>!seen.has(x.topic.toLowerCase())&&!isSensitiveTrend(x.topic)).map((x:any)=>({...x,score:Number(x.international_score)||trendScore(x)})).sort((a:any,b:any)=>b.score-a.score);
