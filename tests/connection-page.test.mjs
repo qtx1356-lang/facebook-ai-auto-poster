@@ -19,6 +19,6 @@ test("dedicated TrendSpark Facebook connection route is isolated and uncached", 
 });
 
 test("legacy connection aliases route to the standalone connection page", () => {
-  assert.match(source, /path===\"\/connect\"\|\|path===\"\/connect\/\"\|\|path===\"\/facebook-connect\"\|\|path===\"\/\\"/);
+  assert.ok(source.includes('path==="/connect"||path==="/connect/"||path==="/facebook-connect"||path==="/"'));
   assert.match(source, /return connectionPage\(!!session\)/);
 });
