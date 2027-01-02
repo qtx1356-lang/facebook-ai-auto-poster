@@ -15,13 +15,13 @@ test("wraps image headlines and useful takeaways into readable two-line blocks",
 test("renders a branded SVG overlay and escapes headline markup", () => {
   const pngHeader = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00]);
   const svg = createSocialImageSvg(pngHeader, "New AI <Tools> & Big Ideas", "One clear idea can change how you work", "A short caption explains why this new idea matters to you.");
-  assert.match(svg, />Trend<\/text>/);
-  assert.match(svg, />Spark<\/text>/);
-  assert.match(svg, /VIRAL • DISCOVER • EXPLORE/);
+  assert.match(svg, /data:image\\/jpeg;base64,/);
+  assert.match(svg, /<image x="38" y="18" width="158" height="158"/);
+  
   assert.match(svg, /WHAT’S TRENDING\. WHAT MATTERS\./);
-  assert.match(svg, /<text x="60" y="87"[^>]*>TS<\/text>/);
-  assert.match(svg, /fill="#f6c453"/);
-  assert.match(svg, /<circle cx="82" cy="78" r="37"/);
+  
+  
+  
   assert.match(svg, /QUICK EXPLAINER/);
   assert.match(svg, /WHY IT MATTERS/);
   assert.match(svg, /THE QUICK TAKE/);
