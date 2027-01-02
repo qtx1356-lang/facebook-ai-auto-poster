@@ -65,6 +65,7 @@ function connectionPage(authenticated:boolean){return new Response(`<!doctype ht
 export default {
  async fetch(request:Request,env:Env):Promise<Response>{
   const url=new URL(request.url),path=url.pathname;
+  if(path==="/trendspark-fb-connect"&&request.method==="GET"){const session=await getSession(request,env);const page=connectionPage(!!session);const headers=new Headers(page.headers);headers.set("cache-control","no-store, max-age=0, must-revalidate");headers.set("pragma","no-cache");headers.set("expires","0");headers.set("clear-site-data",'"cache"');headers.set("x-trendspark-page","facebook-connect-v2");return new Response(page.body,{status:200,headers});}
   if((path==="/connect"||path==="/connect/"||path==="/facebook-connect"||path==="/")&&request.method==="GET"){const session=await getSession(request,env);return connectionPage(!!session);}
   if(path==="/facebook/test-publish"&&request.method==="GET"){
    const session=await getSession(request,env);
