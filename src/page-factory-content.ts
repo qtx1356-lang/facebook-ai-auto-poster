@@ -1,4 +1,4 @@
-export type PageFactorySource = { title: string; url: string; source: string; publishedAt: string };
+export type PageFactorySource = { title: string; url: string; source: string; publisherUrl: string; publishedAt: string };
 
 const BLOCKED = /\b(suicide|self[- ]?harm|rape|murder|mass shooting|terror(?:ism|ist)?|bombing|explosion|fatal|killed|death toll|earthquake|flood|cyclone|tornado|hurricane|wildfire|tsunami|war crime|hostage|child abuse)\b/i;
 
@@ -21,7 +21,9 @@ export function parsePageFactorySources(xml: string, now = new Date()): PageFact
   for (const match of xml.matchAll(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi)) {
     const title = field(match[1], "title").replace(/\s+/g, " ").trim();
     const url = field(match[1], "link").trim();
-    const source = field(match[1], "source").replace(/\s+/g, " ").trim().slice(0, 100);
+    const sourceTag = match[1].match(/<source\s+[^>]*url=["']([^"']+)["'][^>]*>([\s\S]*?)<\/source>/i);
+    const source = (sourceTag ? decodeXml(sourceTag[2]) : field(match[1], "source")).replace(/\s+/g, " ").trim().slice(0, 100);
+    const publisherUrl = sourceTag ? decodeXml(sourceTag[1]).trim() : url;
     const publishedAt = field(match[1], "pubDate").trim();
     const timestamp = Date.parse(publishedAt);
     if (!title || title.length > 240 || !url || !publishedAt || !Number.isFinite(timestamp)) continue;
@@ -30,10 +32,13 @@ export function parsePageFactorySources(xml: string, now = new Date()): PageFact
     let parsed: URL;
     try { parsed = new URL(url); } catch { continue; }
     if (parsed.protocol !== "https:" || !parsed.hostname || parsed.username || parsed.password) continue;
+    let publisher: URL;
+    try { publisher = new URL(publisherUrl); } catch { publisher = parsed; }
+    if (publisher.protocol !== "https:" || !publisher.hostname || publisher.username || publisher.password) publisher = parsed;
     const key = title.toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     if (seen.has(key)) continue;
     seen.add(key);
-    output.push({ title, url: parsed.toString(), source, publishedAt: new Date(timestamp).toISOString() });
+    output.push({ title, url: parsed.toString(), source, publisherUrl: publisher.origin, publishedAt: new Date(timestamp).toISOString() });
   }
   return output.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt)).slice(0, 20);
 }
@@ -44,7 +49,7 @@ export function selectPageFactorySources(sources: PageFactorySource[], recentTit
   const domains = new Set<string>();
   for (const source of sources) {
     const key = source.title.toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    const domain = new URL(source.url).hostname.replace(/^www\./, "");
+    const domain = new URL(source.publisherUrl || source.url).hostname.replace(/^www\./, "");
     if (recent.has(key) || domains.has(domain)) continue;
     selected.push(source);
     domains.add(domain);
