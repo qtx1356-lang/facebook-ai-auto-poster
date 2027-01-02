@@ -31,7 +31,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 The Facebook Page connection and one-time publishing test have been verified, automatic publishing is enabled with the Page owner's authorization, and the worldwide automatic queue engine is deployed. The first automatic queue attempt exposed two external blockers: a retired caption model (now replaced and live-inference tested) and Google Trends RSS feed access from the Worker runtime. The current feed-resilience update adds browser-compatible headers, limited concurrency, retries, diagnostics, and caching. Do not call the system fully operational until a successful Cron heartbeat, at least one automatically generated queued post, and a scheduled Facebook publication are verified. Never commit secrets.
 
 ## Local development
-Install Wrangler, create the D1 database, apply migrations 0001–0009, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
+Install Wrangler, create the D1 database, apply migrations 0001–0010, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
 
 ## Admin access and Facebook Page connection
 - Configure `ADMIN_EMAIL`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` for the allowlisted passwordless email sign-in. Configure `SESSION_SECRET` (32+ characters) as a Worker secret. Successful sign-in issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
