@@ -3,17 +3,17 @@ import { TRENDSPARK_LOGO_JPEG_BASE64 } from "./trendspark-logo.js";
 const SIZE = 1024;
 
 export function wrapHeadline(value: string, maxChars = 30, maxLines = 2): string[] {
-  const words = String(value || "").replace(/[\\u0000-\\u001f]/g, " ").trim().split(/\\s+/).filter(Boolean).slice(0, 8);
+  const words = String(value || "").replace(/[\u0000-\u001f]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 8);
   return wrapWords(words, maxChars, maxLines);
 }
 
 export function wrapTakeaway(value: string, maxChars = 42, maxLines = 2): string[] {
-  const words = String(value || "").replace(/[\\u0000-\\u001f]/g, " ").trim().split(/\\s+/).filter(Boolean).slice(0, 12);
+  const words = String(value || "").replace(/[\u0000-\u001f]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 12);
   return wrapWords(words, maxChars, maxLines);
 }
 
 export function wrapCaption(value: string, maxChars = 58, maxLines = 2): string[] {
-  const words = String(value || "").replace(/[\\u0000-\\u001f]/g, " ").trim().split(/\\s+/).filter(Boolean).slice(0, 16);
+  const words = String(value || "").replace(/[\u0000-\u001f]/g, " ").trim().split(/\s+/).filter(Boolean).slice(0, 16);
   return wrapWords(words, maxChars, maxLines);
 }
 
@@ -35,14 +35,14 @@ function wrapWords(words: string[], maxChars: number, maxLines: number): string[
 }
 
 export function deriveImageCopy(caption: string, topic = "A useful idea"): { headline: string; takeaway: string } {
-  const clean = (value: string) => String(value || "").replace(/https?:\\/\\/\\S+/g, "").replace(/#[A-Za-z0-9_-]+/g, "").replace(/[\\r\\n]+/g, " ").replace(/\\s+/g, " ").trim();
-  const sentences = clean(caption).split(/(?<=[.!?])\\s+/).filter(Boolean);
+  const clean = (value: string) => String(value || "").replace(/https?:\/\/\S+/g, "").replace(/#[A-Za-z0-9_-]+/g, "").replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+  const sentences = clean(caption).split(/(?<=[.!?])\s+/).filter(Boolean);
   const first = (sentences[0] || clean(topic)).replace(/[.!?]+$/g, "").trim();
-  let headlineWords = first.split(/\\s+/).filter(Boolean);
-  if (headlineWords.length < 4) headlineWords = clean(topic).split(/\\s+/).filter(Boolean).concat(headlineWords);
+  let headlineWords = first.split(/\s+/).filter(Boolean);
+  if (headlineWords.length < 4) headlineWords = clean(topic).split(/\s+/).filter(Boolean).concat(headlineWords);
   const headline = headlineWords.slice(0, 8).join(" ").replace(/^[a-z]/, c => c.toUpperCase());
-  let takeawayWords = (sentences.slice(1).join(" ") || clean(caption).split(/\\s+/).slice(5).join(" ")).replace(/[.!?]+$/g, "").split(/\\s+/).filter(Boolean);
-  if (takeawayWords.length < 5) takeawayWords = "A useful point worth remembering and sharing".split(/\\s+/);
+  let takeawayWords = (sentences.slice(1).join(" ") || clean(caption).split(/\s+/).slice(5).join(" ")).replace(/[.!?]+$/g, "").split(/\s+/).filter(Boolean);
+  if (takeawayWords.length < 5) takeawayWords = "A useful point worth remembering and sharing".split(/\s+/);
   return { headline: headline || "A useful idea worth sharing", takeaway: takeawayWords.slice(0, 10).join(" ") };
 }
 function escapeXml(value: string): string {
