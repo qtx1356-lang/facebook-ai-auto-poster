@@ -1,3 +1,3 @@
-ALTER TABLE reel_posts ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE reel_posts ADD COLUMN scheduled_at TEXT;
-CREATE INDEX IF NOT EXISTS reel_posts_due_idx ON reel_posts(status, scheduled_at);
+-- Reel publishing state columns are now created by 0007 for fresh databases.
+-- Existing databases may already contain them from an earlier manual application.
+-- Keep this migration as a no-op so both histories can advance safely.
