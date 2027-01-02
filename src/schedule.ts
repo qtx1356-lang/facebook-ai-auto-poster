@@ -44,7 +44,7 @@ const SLOT_GAP_MS = 15 * 60 * 1000;
 export function nextScheduleSlots(now: Date, timeZone: string, anchor: string, intervalHours: number, count: number): string[] {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime()) ||
       typeof timeZone !== "string" || !timeZone.trim() ||
-      !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(anchor) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(anchor) ||
       !Number.isInteger(intervalHours) || intervalHours < 1 || intervalHours > 24 ||
       !Number.isInteger(count) || count < 1 || count > 24) {
     throw new Error("Invalid schedule configuration");
