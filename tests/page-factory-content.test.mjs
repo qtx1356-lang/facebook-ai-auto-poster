@@ -28,6 +28,15 @@ test("selects sources across distinct domains and excludes recent titles", () =>
   assert.deepEqual(chosen.map(item => new URL(item.url).hostname), ["a.example", "b.example"]);
 });
 
+
+test("uses publisher domains when Google News links share a redirect host", () => {
+  const sources = parsePageFactorySources(rss([
+    {title:"Publisher one story",url:"https://news.google.com/rss/articles/one",publisher:"https://one.example"},
+    {title:"Publisher two story",url:"https://news.google.com/rss/articles/two",publisher:"https://two.example"}
+  ]), now);
+  assert.equal(selectPageFactorySources(sources).length, 2);
+});
+
 test("validates structured post fields and rejects risky claims", () => {
   const good = {caption:"A useful niche-specific explanation with practical context, a simple example, and a question inviting genuine discussion from readers who want to learn more about this subject.",image_headline:"A Better Way To Understand Gardening",image_takeaway:"Start with soil health before choosing plants",image_prompt:"An original editorial illustration showing healthy soil, seedlings and a gardener in a calm garden."};
   assert.equal(validateGeneratedPageFactoryPost(good).headline, good.image_headline);
