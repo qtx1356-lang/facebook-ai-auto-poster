@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPageSocialImageSvg } from "../src/page-social-image.ts";
+import { createPageSocialImageSvg } from "../src/page-social-image-layout.ts";
 
 const png = new Uint8Array(2048);
 png.set([0x89, 0x50, 0x4e, 0x47], 0);
