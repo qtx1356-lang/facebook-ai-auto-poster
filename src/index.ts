@@ -7,6 +7,7 @@ import { createPageBrandKit } from "./page-brand-kit.js";
 import { generatePageLogo, createPageCover } from "./page-brand-assets.js";
 import { composePageSocialImage } from "./page-social-image.js";
 import { buildPageFactoryCyclePlan } from "./page-factory-cycle.js";
+import { nextPageFactorySlot, validatePageFactorySchedule } from "./page-factory-queue.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -231,6 +232,64 @@ export default {
     return json({error:error instanceof Error?error.message:"Monthly cycle planning failed"},400);
    }
   }
+  if(path==="/api/page-factory/queues"&&request.method==="GET"){
+   const {results}=await env.DB.prepare("SELECT b.page_id,p.page_name,b.niche_key,b.niche_name,b.brand_name,s.timezone,s.posting_times_json,s.posts_per_day,COALESCE(s.auto_publish,0) AS auto_publish,(SELECT COUNT(*) FROM page_factory_queue q WHERE q.page_id=b.page_id AND q.status='queued') AS queued_count,(SELECT COUNT(*) FROM page_factory_queue q WHERE q.page_id=b.page_id AND q.status='published') AS published_count FROM page_brand_profiles b JOIN facebook_pages p ON p.id=b.page_id LEFT JOIN page_factory_page_settings s ON s.page_id=b.page_id ORDER BY p.page_name").all();
+   return json({pages:results.map((row:any)=>({...row,posting_times:JSON.parse(String(row.posting_times_json||'["09:00","13:00","18:00"]'))}))});
+  }
+  if(path==="/api/page-factory/queue"&&request.method==="GET"){
+   const pageId=url.searchParams.get("page_id")||"";
+   if(!/^[A-Za-z0-9_-]{1,128}$/.test(pageId))return json({error:"A valid page_id is required"},400);
+   const {results}=await env.DB.prepare("SELECT q.id,q.page_id,p.page_name,q.asset_id,m.object_key,q.caption,q.scheduled_at,q.status,q.attempts,q.meta_post_id,q.last_error,q.created_at,q.published_at FROM page_factory_queue q JOIN facebook_pages p ON p.id=q.page_id JOIN media_assets m ON m.id=q.asset_id WHERE q.page_id=? ORDER BY q.scheduled_at DESC LIMIT 100").bind(pageId).all();
+   return json({queue:results});
+  }
+  if(path==="/api/page-factory/queue/settings"&&request.method==="POST"){
+   const body=await request.json().catch(()=>({})) as {page_id?:string;timezone?:string;posting_times?:unknown;posts_per_day?:number;auto_publish?:boolean};
+   const pageId=String(body.page_id||"").trim();
+   if(!/^[A-Za-z0-9_-]{1,128}$/.test(pageId)||typeof body.auto_publish!=="boolean")return json({error:"page_id and an explicit auto_publish boolean are required"},400);
+   const page=await env.DB.prepare("SELECT p.id,p.page_name,p.page_access_token_enc,b.page_id AS branded_page_id FROM facebook_pages p JOIN page_brand_profiles b ON b.page_id=p.id WHERE p.id=?").bind(pageId).first<{id:string;page_name:string;page_access_token_enc:string;branded_page_id:string}>();
+   if(!page)return json({error:"Connect this Page and generate its unique brand before configuring its queue"},404);
+   if(page.page_name.trim().toLowerCase()==="trendspark")return json({error:"TrendSpark is excluded from Page Factory queue settings"},409);
+   const postsPerDay=Number(body.posts_per_day);
+   if(!Number.isInteger(postsPerDay)||postsPerDay<1||postsPerDay>12)return json({error:"posts_per_day must be an integer from 1 to 12"},400);
+   let schedule;
+   try{schedule=validatePageFactorySchedule(String(body.timezone||""),body.posting_times);}catch(error){return json({error:error instanceof Error?error.message:"Invalid Page schedule"},400);}
+   if(body.auto_publish){
+    if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32||!metaAppId(env)||!metaAppSecret(env))return json({error:"Meta credentials and SESSION_SECRET are required before enabling this Page's publishing"},503);
+    try{
+     const token=await decryptToken(page.page_access_token_enc,env.SESSION_SECRET);
+     const debugUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/debug_token");debugUrl.searchParams.set("input_token",token);debugUrl.searchParams.set("access_token",metaAppId(env)+"|"+metaAppSecret(env));
+     const debug=await graphRequest(debugUrl.toString()),data=debug.data||{},scopes=Array.isArray(data.scopes)?data.scopes.map((x:unknown)=>String(x)):[];
+     if(data.is_valid!==true||String(data.app_id||"")!==metaAppId(env)||!scopes.includes("pages_manage_posts"))return json({error:"This Page token is not valid for this Meta app or lacks pages_manage_posts. Publishing remains OFF."},409);
+     const identityUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id));identityUrl.searchParams.set("fields","id");identityUrl.searchParams.set("access_token",token);
+     const identity=await graphRequest(identityUrl.toString());if(String(identity.id||"")!==page.id)return json({error:"Meta Page identity check failed. Publishing remains OFF."},409);
+    }catch(error){return json({error:"Meta could not verify this Page's publishing permission. Publishing remains OFF.",detail:error instanceof Error?error.message.slice(0,180):"Unknown Meta API error"},502);}
+   }
+   await env.DB.prepare("INSERT INTO page_factory_page_settings(page_id,timezone,posting_times_json,posts_per_day,auto_publish,updated_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(page_id) DO UPDATE SET timezone=excluded.timezone,posting_times_json=excluded.posting_times_json,posts_per_day=excluded.posts_per_day,auto_publish=excluded.auto_publish,updated_at=CURRENT_TIMESTAMP").bind(pageId,schedule.timezone,JSON.stringify(schedule.postingTimes),postsPerDay,body.auto_publish?1:0).run();
+   return json({ok:true,page_id:pageId,auto_publish:body.auto_publish,timezone:schedule.timezone,posting_times:schedule.postingTimes,posts_per_day:postsPerDay,message:body.auto_publish?"This Page's independent publishing schedule is enabled. TrendSpark settings are unchanged.":"This Page's independent schedule is saved; publishing remains OFF."});
+  }
+  if(path==="/api/page-factory/queue"&&request.method==="POST"){
+   const body=await request.json().catch(()=>({})) as {page_id?:string;asset_id?:string;caption?:string;scheduled_at?:string};
+   const pageId=String(body.page_id||"").trim(),assetId=String(body.asset_id||"").trim(),caption=String(body.caption||"").trim();
+   if(!/^[A-Za-z0-9_-]{1,128}$/.test(pageId)||!/^[A-Za-z0-9_-]{1,128}$/.test(assetId)||caption.length<5||caption.length>2000)return json({error:"Provide a valid page_id, asset_id, and caption (5–2000 characters)"},400);
+   const page=await env.DB.prepare("SELECT p.id,p.page_name,b.brand_name FROM facebook_pages p JOIN page_brand_profiles b ON b.page_id=p.id WHERE p.id=?").bind(pageId).first<{id:string;page_name:string;brand_name:string}>();
+   if(!page)return json({error:"This Page must be connected and have its own brand profile before queueing content"},404);
+   if(page.page_name.trim().toLowerCase()==="trendspark")return json({error:"TrendSpark posts must continue through its existing queue"},409);
+   const asset=await env.DB.prepare("SELECT id,object_key,mime_type FROM media_assets WHERE id=?").bind(assetId).first<{id:string;object_key:string;mime_type:string}>();
+   if(!asset||asset.mime_type!=="image/png"||asset.object_key!==("generated/page-factory/"+pageId+"/"+asset.object_key.split("/").pop()))return json({error:"The selected asset is not a valid PNG generated for this Page"},409);
+   const settings=await env.DB.prepare("SELECT timezone,posting_times_json FROM page_factory_page_settings WHERE page_id=?").bind(pageId).first<{timezone:string;posting_times_json:string}>();
+   const timezone=settings?.timezone||"UTC",postingTimes=JSON.parse(settings?.posting_times_json||'["09:00","13:00","18:00"]') as string[];
+   let scheduledAt=String(body.scheduled_at||"").trim();
+   if(scheduledAt){const timestamp=Date.parse(scheduledAt);if(!Number.isFinite(timestamp)||timestamp<=Date.now())return json({error:"scheduled_at must be a valid future date/time"},400);scheduledAt=new Date(timestamp).toISOString();}
+   else{
+    const occupied=await env.DB.prepare("SELECT scheduled_at FROM page_factory_queue WHERE page_id=? AND status IN ('queued','publishing','published') AND scheduled_at>=?").bind(pageId,new Date().toISOString()).all<{scheduled_at:string}>();
+    try{scheduledAt=nextPageFactorySlot(new Date(),{timezone,postingTimes},occupied.results.map(row=>row.scheduled_at));}catch(error){return json({error:error instanceof Error?error.message:"Could not find a free schedule slot"},409);}
+   }
+   const id=crypto.randomUUID();
+   try{await env.DB.prepare("INSERT INTO page_factory_queue(id,page_id,asset_id,caption,scheduled_at,status) VALUES(?,?,?,?,?,'queued')").bind(id,pageId,assetId,caption,scheduledAt).run();}
+   catch{return json({error:"This Page already has a queue item at that exact time, or the asset is already unavailable"},409);}
+   await env.DB.prepare("INSERT INTO page_factory_publish_events(queue_id,event,detail) VALUES(?,'queued',?)").bind(id,"Queued for "+scheduledAt+" using the independent "+timezone+" schedule").run();
+   return json({ok:true,id,page_id:pageId,scheduled_at:scheduledAt,status:"queued",message:"Added to this niche Page's independent queue. TrendSpark's queue is untouched."},201);
+  }
   if(path==="/api/page-factory/content/image"&&request.method==="POST"){
    const body=await request.json().catch(()=>({})) as {page_id?:string;prompt?:string;headline?:string;takeaway?:string;caption?:string};
    const pageId=String(body.page_id||"").trim(),prompt=String(body.prompt||"").trim(),headline=String(body.headline||"").trim(),takeaway=String(body.takeaway||"").trim(),caption=String(body.caption||"").trim();
@@ -292,7 +351,7 @@ export default {
   }
   return json({error:"Not found"},404);
  },
-async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{await env.DB.prepare("UPDATE auto_queue_state SET last_cron_at=CURRENT_TIMESTAMP WHERE id=1").run();}catch(error){console.error("TrendSpark cron heartbeat failed",error instanceof Error?error.message:"unknown error");}const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env),collectPerformanceSnapshot(env)]);const failures=results.filter((result):result is PromiseRejectedResult=>result.status==="rejected").map(result=>result.reason instanceof Error?result.reason.message:"unknown scheduled task error");if(failures.length)console.error("TrendSpark scheduled task failed",failures.join("; ").slice(0,700));await env.DB.prepare("UPDATE auto_queue_state SET last_cron_error=? WHERE id=1").bind(failures.length?failures.join("; ").slice(0,700):null).run().catch(error=>console.error("TrendSpark cron status update failed",error instanceof Error?error.message:"unknown error"));})());}
+async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{await env.DB.prepare("UPDATE auto_queue_state SET last_cron_at=CURRENT_TIMESTAMP WHERE id=1").run();}catch(error){console.error("TrendSpark cron heartbeat failed",error instanceof Error?error.message:"unknown error");}const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env),collectPerformanceSnapshot(env),processDuePageFactoryQueue(env)]);const failures=results.filter((result):result is PromiseRejectedResult=>result.status==="rejected").map(result=>result.reason instanceof Error?result.reason.message:"unknown scheduled task error");if(failures.length)console.error("TrendSpark scheduled task failed",failures.join("; ").slice(0,700));await env.DB.prepare("UPDATE auto_queue_state SET last_cron_error=? WHERE id=1").bind(failures.length?failures.join("; ").slice(0,700):null).run().catch(error=>console.error("TrendSpark cron status update failed",error instanceof Error?error.message:"unknown error"));})());}
 };
 async function testPublish(_request:Request,env:Env):Promise<Response>{
  try{
@@ -492,6 +551,48 @@ async function approveDraft(request:Request,env:Env):Promise<Response>{
  await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'approved','Admin approved draft for scheduled publishing')").bind(body.post_id).run();
  return json({ok:true,status:"queued"});
 }
+async function processDuePageFactoryQueue(env:Env){
+ const configs=await env.DB.prepare("SELECT s.page_id,s.posts_per_day FROM page_factory_page_settings s JOIN page_brand_profiles b ON b.page_id=s.page_id JOIN facebook_pages p ON p.id=s.page_id WHERE s.auto_publish=1 AND lower(p.page_name)!='trendspark' ORDER BY s.updated_at LIMIT 25").all<{page_id:string;posts_per_day:number}>();
+ const now=new Date(),windowStart=new Date(now.getTime()-24*60*60*1000).toISOString();
+ const outcomes=await Promise.allSettled(configs.results.map(async config=>{
+  const recent=await env.DB.prepare("SELECT COUNT(*) AS total FROM page_factory_queue WHERE page_id=? AND status='published' AND published_at>=?").bind(config.page_id,windowStart).first<{total:number}>();
+  if((recent?.total||0)>=config.posts_per_day)return;
+  const due=await env.DB.prepare("SELECT id FROM page_factory_queue WHERE page_id=? AND status='queued' AND scheduled_at<=? ORDER BY scheduled_at LIMIT 1").bind(config.page_id,now.toISOString()).first<{id:string}>();
+  if(due)await publishPageFactoryQueueItem(env,due.id);
+ }));
+ const failures=outcomes.filter((item):item is PromiseRejectedResult=>item.status==="rejected").map(item=>item.reason instanceof Error?item.reason.message:"Page Factory publishing task failed");
+ if(failures.length)throw new Error(failures.join("; ").slice(0,700));
+}
+
+async function publishPageFactoryQueueItem(env:Env,id:string){
+ const claim=await env.DB.prepare("UPDATE page_factory_queue SET status='publishing',attempts=attempts+1 WHERE id=? AND status='queued'").bind(id).run();
+ if(!claim.meta.changes)return;
+ const post=await env.DB.prepare("SELECT q.id,q.page_id,q.caption,q.attempts,m.object_key,m.mime_type,f.page_access_token_enc,p.page_name FROM page_factory_queue q JOIN facebook_pages f ON f.id=q.page_id JOIN page_brand_profiles b ON b.page_id=q.page_id JOIN facebook_pages p ON p.id=q.page_id JOIN media_assets m ON m.id=q.asset_id WHERE q.id=?").bind(id).first<{id:string;page_id:string;caption:string;attempts:number;object_key:string;mime_type:string;page_access_token_enc:string;page_name:string}>();
+ if(!post||post.page_name.trim().toLowerCase()==="trendspark"||post.mime_type!=="image/png"||!post.object_key.startsWith("generated/page-factory/"+post.page_id+"/")){
+  await env.DB.prepare("UPDATE page_factory_queue SET status='failed',last_error='Page-specific branded asset or connected Page is invalid' WHERE id=? AND status='publishing'").bind(id).run();
+  return;
+ }
+ if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32){await env.DB.prepare("UPDATE page_factory_queue SET status='failed',last_error='SESSION_SECRET is not configured' WHERE id=?").bind(id).run();return;}
+ let requestStarted=false;
+ try{
+  const token=await decryptToken(post.page_access_token_enc,env.SESSION_SECRET);
+  const bytes=await downloadSupabaseObject(env,post.object_key);
+  const form=new FormData();form.set("message",post.caption);form.set("access_token",token);
+  form.set("source",new Blob([bytes.slice().buffer as ArrayBuffer],{type:"image/png"}),"page-factory-post.png");
+  requestStarted=true;
+  const response=await fetch("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(post.page_id)+"/photos",{method:"POST",body:form});
+  const data=await response.json().catch(()=>({})) as any;
+  if(!response.ok||data.error)throw new Error(String(data.error?.message||"Meta rejected this Page Factory post ("+response.status+")").slice(0,500));
+  const metaId=String(data.post_id||data.id||"");if(!metaId)throw new Error("Meta returned no post identifier; manual reconciliation is required");
+  await env.DB.prepare("UPDATE page_factory_queue SET status='published',meta_post_id=?,published_at=?,last_error=NULL WHERE id=? AND status='publishing'").bind(metaId,new Date().toISOString(),id).run();
+  await env.DB.prepare("INSERT INTO page_factory_publish_events(queue_id,event,detail) VALUES(?,'published',?)").bind(id,"Published to Page "+post.page_id+"; Meta post ID "+metaId).run();
+ }catch(error){
+  const message=((requestStarted?"Ambiguous or rejected Meta publish outcome; automatic retry is disabled. ":"Publish failed before Meta request. ")+(error instanceof Error?error.message:"unknown error")).slice(0,700);
+  await env.DB.prepare("UPDATE page_factory_queue SET status='failed',last_error=? WHERE id=? AND status='publishing'").bind(message,id).run();
+  await env.DB.prepare("INSERT INTO page_factory_publish_events(queue_id,event,detail) VALUES(?,'publish_failed',?)").bind(id,message).run();
+ }
+}
+
 async function processDuePosts(env:Env){
  const settings=await env.DB.prepare("SELECT auto_publish,timezone,posts_per_day,interval_hours FROM settings WHERE id=1").first<{auto_publish:number;timezone:string;posts_per_day:number;interval_hours:number}>();
  if(!settings||settings.auto_publish!==1)return;
