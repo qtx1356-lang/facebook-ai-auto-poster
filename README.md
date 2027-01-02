@@ -3,9 +3,9 @@
 Standalone cloud app for trend-informed AI images and publishing twelve image posts per day to a connected Facebook Page.
 
 ## Product rules
-- Twelve posts daily, two hours apart; default anchor 06:00 Asia/Kolkata (06:00, 08:00, 10:00, 12:00, 14:00, 16:00, 18:00, 20:00, 22:00, 00:00, 02:00, 04:00).
+- Twelve posts daily, two hours apart; default anchor 11:30 Asia/Kolkata (06:00 UTC), then every two hours. This sequence includes local evening windows in the US/Canada, UK, Australia and New Zealand; daylight-saving changes are naturally reflected by local clocks.
 - Trend discovery informs topics; virality is never guaranteed and protected creative work is not copied.
-- Value-first international posts: one useful explanation, a practical implication and a genuine discussion question; no fabricated statistics or engagement bait. Automatic queueing skips trends when copy fails validation instead of publishing low-value filler.
+- Value-first international posts: one useful explanation, a practical implication and a genuine discussion question; no fabricated statistics or engagement bait. Captions include one relevant topic hashtag plus a localized country hashtag for the assigned Tier-1 or Tier-2 market. Automatic queueing skips trends when copy fails validation instead of publishing low-value filler.
 - Original colourful editorial-cartoon / polished 3D illustrations that explain the topic with a clear visual metaphor.
 - Every image carries a short curiosity-led headline plus a concrete “Why it matters” takeaway and TrendSpark branding.
 - Official Meta Graph API Page publishing.
@@ -31,7 +31,7 @@ Cloudflare Worker + D1 + Supabase Storage (private bucket), Cron Trigger every m
 The Facebook Page connection and one-time publishing test have been verified, automatic publishing is enabled with the Page owner's authorization, and the worldwide automatic queue engine is deployed. The first automatic queue attempt exposed two external blockers: a retired caption model (now replaced and live-inference tested) and Google Trends RSS feed access from the Worker runtime. The current feed-resilience update adds browser-compatible headers, limited concurrency, retries, diagnostics, and caching. Do not call the system fully operational until a successful Cron heartbeat, at least one automatically generated queued post, and a scheduled Facebook publication are verified. Never commit secrets.
 
 ## Local development
-Install Wrangler, create the D1 database, apply migrations 0001–0009, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
+Install Wrangler, create the D1 database, apply migrations 0001–0010, create the private Supabase Storage bucket using `docs/SUPABASE_SETUP.md`, configure local values from `.dev.vars.example`, set resource IDs in `wrangler.toml`, then deploy.
 
 ## Admin access and Facebook Page connection
 - Configure `ADMIN_EMAIL`, `SUPABASE_URL`, and `SUPABASE_SECRET_KEY` for the allowlisted passwordless email sign-in. Configure `SESSION_SECRET` (32+ characters) as a Worker secret. Successful sign-in issues an HttpOnly, Secure, SameSite=Lax session cookie stored as a hash in D1.
@@ -59,7 +59,7 @@ Install Wrangler, create the D1 database, apply migrations 0001–0009, create t
 
 ## Infrastructure state (2027-01-01)
 - Cloudflare Worker `facebook-ai-auto-poster` is deployed and the passwordless email sign-in flow has been verified in production.
-- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC. Production schedule target: Asia/Kolkata, 06:00 anchor, 12 posts/day, 2-hour interval, region GLOBAL. The guarded D1 schedule upgrade preserves the existing auto-publish setting and does not rewrite queued posts.
+- Cloudflare D1 database `facebook-ai-auto-poster` is in APAC. Production schedule target: Asia/Kolkata, 11:30 anchor (06:00 UTC), 12 posts/day, 2-hour interval, region GLOBAL. The guarded D1 schedule upgrade preserves the existing auto-publish setting and does not rewrite queued posts.
 - The private Supabase Storage bucket is configured in the Worker as `fb-auto-poster-media`; verify live bucket connectivity from the dashboard before generating images.
 - Keep the Meta Page connection and publishing readiness under background checks; never expose Page tokens or OAuth secrets.
 - The production database's automatic publishing setting is preserved separately from code deployment; the scheduler obeys its D1 value.
