@@ -6,6 +6,7 @@ import { isNearDuplicateCaption } from "./content-quality.js";
 import { createPageBrandKit } from "./page-brand-kit.js";
 import { generatePageLogo, createPageCover } from "./page-brand-assets.js";
 import { composePageSocialImage } from "./page-social-image.js";
+import { buildPageFactoryCyclePlan } from "./page-factory-cycle.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -202,6 +203,34 @@ export default {
   if(path==="/api/images/view"&&request.method==="GET"){const key=url.searchParams.get("key")||"";if(!/^generated\/(?:[A-Za-z0-9-]+\.(?:jpg|png)|page-factory\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9-]+\.png)$/.test(key))return json({error:"Invalid image key"},400);try{const bytes=await downloadSupabaseObject(env,key);return new Response(bytes,{headers:{"content-type":key.endsWith(".png")?"image/png":"image/jpeg","cache-control":"private, max-age=300","x-content-type-options":"nosniff"}});}catch(error){return json({error:error instanceof Error?error.message:"Image unavailable"},404);}}
   if(path==="/api/images"&&request.method==="GET"){const {results}=await env.DB.prepare("SELECT id,object_key,prompt,model,mime_type,byte_size,created_at FROM media_assets ORDER BY created_at DESC LIMIT 30").all();return json({assets:results});}
   if(path==="/api/images/generate"&&request.method==="POST")return generateImage(request,env);
+  if(path==="/api/page-factory/cycles"&&request.method==="GET"){
+   const {results}=await env.DB.prepare("SELECT id,cycle_month,niche_key,niche_name,proposed_page_name,status,facebook_page_id,last_error,created_at,updated_at FROM page_factory_cycles ORDER BY cycle_month DESC LIMIT 24").all();
+   return json({cycles:results});
+  }
+  if(path==="/api/page-factory/cycles/plan"&&request.method==="POST"){
+   const body=await request.json().catch(()=>({})) as {cycle_month?:string;candidates?:unknown[]};
+   const now=new Date(),currentMonth=now.getUTCFullYear()+"-"+String(now.getUTCMonth()+1).padStart(2,"0");
+   const cycleMonth=String(body.cycle_month||currentMonth);
+   if(!/^\\d{4}-(0[1-9]|1[0-2])$/.test(cycleMonth))return json({error:"cycle_month must use YYYY-MM format"},400);
+   const [year,month]=cycleMonth.split("-").map(Number),[currentYear,currentNumber]=currentMonth.split("-").map(Number);
+   const monthDistance=(year-currentYear)*12+month-currentNumber;
+   if(monthDistance<0||monthDistance>12)return json({error:"A cycle can only be planned for the current month or the next 12 months"},400);
+   if(!Array.isArray(body.candidates)||body.candidates.length<1||body.candidates.length>100)return json({error:"Provide 1–100 researched niche candidates"},400);
+   if(JSON.stringify(body.candidates).length>30000)return json({error:"Research candidate payload exceeds the 30 KB limit"},413);
+   const prior=await env.DB.prepare("SELECT id,cycle_month,niche_key,niche_name,proposed_page_name,status,facebook_page_id FROM page_factory_cycles WHERE cycle_month=?").bind(cycleMonth).first();
+   if(prior)return json({ok:true,existing:true,cycle:prior,message:"This month already has a cycle. No duplicate was created."});
+   const historyRows=await env.DB.prepare("SELECT niche_key,cycle_month FROM page_factory_cycles WHERE status NOT IN ('skipped','failed')").all<{niche_key:string;cycle_month:string}>();
+   try{
+    const plan=buildPageFactoryCyclePlan(cycleMonth,body.candidates as any,historyRows.results.map(row=>({nicheKey:row.niche_key,cycleMonth:row.cycle_month})));
+    const id=crypto.randomUUID(),research=JSON.stringify({score:plan.score,evidenceSources:plan.evidenceSources,marketSignals:plan.marketSignals,selectionMethod:"weighted-demand-competition-monetization-content-depth"});
+    await env.DB.prepare("INSERT INTO page_factory_cycles(id,cycle_month,niche_key,niche_name,proposed_page_name,status,research_json) VALUES(?,?,?,?,?,'awaiting_manual_page',?)").bind(id,plan.cycleMonth,plan.nicheKey,plan.nicheName,plan.proposedPageName,research).run();
+    return json({ok:true,cycle:{id,...plan},message:"Evidence-backed monthly cycle saved. Create the Facebook Page manually and connect it; automated Meta Page creation is not enabled."},201);
+   }catch(error){
+    const raced=await env.DB.prepare("SELECT id,cycle_month,niche_key,niche_name,proposed_page_name,status,facebook_page_id FROM page_factory_cycles WHERE cycle_month=?").bind(cycleMonth).first();
+    if(raced)return json({ok:true,existing:true,cycle:raced,message:"A cycle for this month was created concurrently; no duplicate was added."});
+    return json({error:error instanceof Error?error.message:"Monthly cycle planning failed"},400);
+   }
+  }
   if(path==="/api/page-factory/content/image"&&request.method==="POST"){
    const body=await request.json().catch(()=>({})) as {page_id?:string;prompt?:string;headline?:string;takeaway?:string;caption?:string};
    const pageId=String(body.page_id||"").trim(),prompt=String(body.prompt||"").trim(),headline=String(body.headline||"").trim(),takeaway=String(body.takeaway||"").trim(),caption=String(body.caption||"").trim();
