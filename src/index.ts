@@ -234,7 +234,7 @@ export default {
    }
   }
   if(path==="/api/page-factory/queues"&&request.method==="GET"){
-   const {results}=await env.DB.prepare("SELECT b.page_id,p.page_name,b.niche_key,b.niche_name,b.brand_name,s.timezone,s.posting_times_json,s.posts_per_day,COALESCE(s.auto_publish,0) AS auto_publish,COALESCE(s.auto_generate,0) AS auto_generate,COALESCE(s.queue_target_depth,3) AS queue_target_depth,(SELECT COUNT(*) FROM page_factory_queue q WHERE q.page_id=b.page_id AND q.status='queued') AS queued_count,(SELECT COUNT(*) FROM page_factory_queue q WHERE q.page_id=b.page_id AND q.status='published') AS published_count FROM page_brand_profiles b JOIN facebook_pages p ON p.id=b.page_id LEFT JOIN page_factory_page_settings s ON s.page_id=b.page_id ORDER BY p.page_name").all();
+   const {results}=await env.DB.prepare("SELECT b.page_id,p.page_name,b.niche_key,b.niche_name,b.brand_name,s.timezone,s.posting_times_json,s.posts_per_day,COALESCE(s.auto_publish,0) AS auto_publish,COALESCE(s.auto_generate,0) AS auto_generate,COALESCE(s.queue_target_depth,3) AS queue_target_depth,(SELECT COUNT(*) FROM page_factory_queue q WHERE q.page_id=b.page_id AND q.status='queued') AS queued_count,(SELECT COUNT(*) FROM page_factory_queue q WHERE q.page_id=b.page_id AND q.status='published') AS published_count,g.last_run_at AS generation_last_run_at,g.last_created AS generation_last_created,g.last_error AS generation_last_error FROM page_brand_profiles b JOIN facebook_pages p ON p.id=b.page_id LEFT JOIN page_factory_page_settings s ON s.page_id=b.page_id LEFT JOIN page_factory_generation_state g ON g.page_id=b.page_id ORDER BY p.page_name").all();
    return json({pages:results.map((row:any)=>({...row,posting_times:JSON.parse(String(row.posting_times_json||'["09:00","13:00","18:00"]'))}))});
   }
   if(path==="/api/page-factory/queue"&&request.method==="GET"){
@@ -611,7 +611,7 @@ async function generatePageFactoryQueueItem(env:Env,pageId:string,manual=false){
 }
 
 async function replenishPageFactoryQueues(env:Env){
- const {results}=await env.DB.prepare("SELECT s.page_id,s.queue_target_depth FROM page_factory_page_settings s JOIN page_brand_profiles b ON b.page_id=s.page_id JOIN facebook_pages p ON p.id=s.page_id WHERE s.auto_generate=1 AND lower(p.page_name)!='trendspark' ORDER BY s.updated_at LIMIT 5").all<{page_id:string;queue_target_depth:number}>();
+ const {results}=await env.DB.prepare("SELECT s.page_id,s.queue_target_depth FROM page_factory_page_settings s JOIN page_brand_profiles b ON b.page_id=s.page_id JOIN facebook_pages p ON p.id=s.page_id LEFT JOIN page_factory_generation_state g ON g.page_id=s.page_id WHERE s.auto_generate=1 AND lower(p.page_name)!='trendspark' ORDER BY COALESCE(g.last_run_at,'1970-01-01 00:00:00'),s.updated_at LIMIT 5").all<{page_id:string;queue_target_depth:number}>();
  const outcomes=await Promise.allSettled(results.map(async config=>{
   const depth=await env.DB.prepare("SELECT COUNT(*) AS total FROM page_factory_queue WHERE page_id=? AND status IN ('queued','publishing')").bind(config.page_id).first<{total:number}>();
   if((depth?.total||0)>=config.queue_target_depth)return;
