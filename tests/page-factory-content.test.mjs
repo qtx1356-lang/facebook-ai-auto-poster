@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parsePageFactorySources, selectPageFactorySources, validateGeneratedPageFactoryPost } from "../src/page-factory-content.ts";
 
 const now = new Date("2027-01-02T12:00:00.000Z");
-const rss = (items) => "<rss><channel>" + items.map(x => "<item><title><![CDATA[" + x.title + "]]></title><link>" + x.url + "</link><source>" + (x.source || "Example") + "</source><pubDate>" + (x.date || "Sat, 02 Jan 2027 10:00:00 GMT") + "</pubDate></item>").join("") + "</channel></rss>";
+const rss = (items) => "<rss><channel>" + items.map(x => "<item><title><![CDATA[" + x.title + "]]></title><link>" + x.url + "</link><source" + (x.publisher ? " url=\"" + x.publisher + "\"" : "") + ">" + (x.source || "Example") + "</source><pubDate>" + (x.date || "Sat, 02 Jan 2027 10:00:00 GMT") + "</pubDate></item>").join("") + "</channel></rss>";
 
 test("parses only recent safe HTTPS research sources and removes duplicate titles", () => {
   const sources = parsePageFactorySources(rss([
