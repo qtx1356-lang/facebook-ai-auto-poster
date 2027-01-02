@@ -80,9 +80,14 @@ export function createSocialImageSvg(baseImage: Uint8Array, headline: string, ta
   return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="' + SIZE + '" height="' + SIZE + '" viewBox="0 0 ' + SIZE + " " + SIZE + '">' +
     '<image x="0" y="0" width="' + SIZE + '" height="' + SIZE + '" preserveAspectRatio="xMidYMid slice" href="' + dataUri + '" xlink:href="' + dataUri + '"/>' +
     '<rect x="0" y="0" width="' + SIZE + '" height="270" fill="#081226" opacity=".62"/>' +
-    '<rect x="48" y="42" width="250" height="62" rx="31" fill="#ffffff" opacity=".94"/>' +
-    '<path d="M82 58 L91 76 L109 81 L91 87 L82 105 L74 87 L56 81 L74 76 Z" fill="#f59e0b"/>' +
-    '<text x="126" y="83" font-family="Inter, sans-serif" font-size="27" font-weight="800" letter-spacing="1.2" fill="#10213d">TRENDSPARK</text>' +
+    '<circle cx="82" cy="78" r="37" fill="#0b1b3b" stroke="#e8b84a" stroke-width="3"/>' +
+    '<circle cx="82" cy="78" r="29" fill="none" stroke="#d8a93c" stroke-width="1.5" opacity=".85"/>' +
+    '<path d="M54 78 H110 M82 50 C68 61 68 95 82 106 M82 50 C96 61 96 95 82 106 M59 64 Q82 78 105 64 M59 92 Q82 78 105 92" fill="none" stroke="#d8a93c" stroke-width="1.4" opacity=".7"/>' +
+    '<circle cx="59" cy="64" r="2.5" fill="#f4c75e"/><circle cx="105" cy="64" r="2.5" fill="#f4c75e"/><circle cx="59" cy="92" r="2.5" fill="#f4c75e"/><circle cx="105" cy="92" r="2.5" fill="#f4c75e"/>' +
+    '<text x="60" y="87" font-family="Inter, sans-serif" font-size="23" font-weight="900" letter-spacing="-1" fill="#ffffff">TS</text>' +
+    '<path d="M91 53 L83 72 L92 72 L86 94 L104 67 L94 67 L100 53 Z" fill="#f6c453" stroke="#0b1b3b" stroke-width="1"/>' +
+    '<text x="132" y="76" font-family="Inter, sans-serif" font-size="28" font-weight="900" letter-spacing="1.1" fill="#ffffff">TRENDSPARK</text>' +
+    '<text x="134" y="105" font-family="Inter, sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.05" fill="#f6c453">WHAT’S TRENDING. WHAT MATTERS.</text>' +
     '<text x="68" y="157" font-family="Inter, sans-serif" font-size="18" font-weight="800" letter-spacing="2.2" fill="#fcd34d">THE QUICK TAKE</text>' + captionSvg +
     '<defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#071326" stop-opacity="0"/><stop offset=".18" stop-color="#071326" stop-opacity=".62"/><stop offset="1" stop-color="#071326" stop-opacity=".97"/></linearGradient></defs>' +
     '<rect x="0" y="570" width="' + SIZE + '" height="454" fill="url(#shade)"/>' +
