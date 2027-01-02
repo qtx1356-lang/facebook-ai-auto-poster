@@ -9,6 +9,7 @@ import { composePageSocialImage } from "./page-social-image.js";
 import { buildPageFactoryCyclePlan } from "./page-factory-cycle.js";
 import { nextPageFactorySlot, validatePageFactorySchedule } from "./page-factory-queue.js";
 import { researchPageFactorySources, validateGeneratedPageFactoryPost } from "./page-factory-content.js";
+import { summarizePageFactoryAnalytics } from "./page-factory-analytics.js";
 
 export interface Env {
  DB:D1Database; AI?:{run(model:string,input:any):Promise<any>}; SUPABASE_URL?:string; SUPABASE_SECRET_KEY?:string; SUPABASE_BUCKET?:string; APP_TIMEZONE:string; POSTS_PER_DAY:string; POST_INTERVAL_HOURS:string; SCHEDULE_ANCHOR:string;
@@ -233,6 +234,17 @@ export default {
     return json({error:error instanceof Error?error.message:"Monthly cycle planning failed"},400);
    }
   }
+  if(path==="/api/page-factory/analytics"&&request.method==="GET"){
+   const pageId=url.searchParams.get("page_id")||"";
+   if(!/^[A-Za-z0-9_-]{1,128}$/.test(pageId))return json({error:"A valid page_id is required"},400);
+   const page=await env.DB.prepare("SELECT p.id,p.page_name,b.niche_name,b.brand_name FROM facebook_pages p JOIN page_brand_profiles b ON b.page_id=p.id WHERE p.id=?").bind(pageId).first<{id:string;page_name:string;niche_name:string;brand_name:string}>();
+   if(!page)return json({error:"This Page must be connected and have its own brand profile before reading its analytics"},404);
+   if(page.page_name.trim().toLowerCase()==="trendspark")return json({error:"TrendSpark analytics remain on its existing reporting path"},409);
+   const rows=await env.DB.prepare("SELECT id,captured_at,window_days,page_metrics_json,posts_json,posts_returned,posts_has_more,collection_status,error_summary FROM page_factory_insights_snapshots WHERE page_id=? ORDER BY captured_at DESC LIMIT 30").bind(pageId).all<any>();
+   const snapshots=rows.results.map(row=>{let pageMetrics:Record<string,unknown>={},posts:any[]=[];try{pageMetrics=JSON.parse(row.page_metrics_json||"{}");}catch{}try{posts=JSON.parse(row.posts_json||"[]");}catch{}return{id:row.id,captured_at:row.captured_at,window_days:row.window_days,posts_returned:row.posts_returned,posts_has_more:!!row.posts_has_more,collection_status:row.collection_status,error_summary:row.error_summary,summary:summarizePageFactoryAnalytics({pageMetrics,posts}),page_metrics:pageMetrics,posts};});
+   const state=await env.DB.prepare("SELECT last_attempt_at,last_success_at,last_error FROM page_factory_analytics_state WHERE page_id=?").bind(pageId).first();
+   return json({page,latest:snapshots[0]||null,snapshots,collection_state:state||null,limitations:["Meta Page Insights may require 100 or more Page likes/follows depending on the metric.","Most Page Insights metrics refresh approximately daily; missing metrics are reported individually.","Posting-time observations are advisory and never change this Page's schedule automatically."]});
+  }
   if(path==="/api/page-factory/queues"&&request.method==="GET"){
    const {results}=await env.DB.prepare("SELECT b.page_id,p.page_name,b.niche_key,b.niche_name,b.brand_name,s.timezone,s.posting_times_json,s.posts_per_day,COALESCE(s.auto_publish,0) AS auto_publish,COALESCE(s.auto_generate,0) AS auto_generate,COALESCE(s.queue_target_depth,3) AS queue_target_depth,(SELECT COUNT(*) FROM page_factory_queue q WHERE q.page_id=b.page_id AND q.status='queued') AS queued_count,(SELECT COUNT(*) FROM page_factory_queue q WHERE q.page_id=b.page_id AND q.status='published') AS published_count,g.last_run_at AS generation_last_run_at,g.last_created AS generation_last_created,g.last_error AS generation_last_error FROM page_brand_profiles b JOIN facebook_pages p ON p.id=b.page_id LEFT JOIN page_factory_page_settings s ON s.page_id=b.page_id LEFT JOIN page_factory_generation_state g ON g.page_id=b.page_id ORDER BY p.page_name").all();
    return json({pages:results.map((row:any)=>({...row,posting_times:JSON.parse(String(row.posting_times_json||'["09:00","13:00","18:00"]'))}))});
@@ -368,7 +380,7 @@ export default {
   }
   return json({error:"Not found"},404);
  },
-async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{await env.DB.prepare("UPDATE auto_queue_state SET last_cron_at=CURRENT_TIMESTAMP WHERE id=1").run();}catch(error){console.error("TrendSpark cron heartbeat failed",error instanceof Error?error.message:"unknown error");}const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env),collectPerformanceSnapshot(env),processDuePageFactoryQueue(env),replenishPageFactoryQueues(env)]);const failures=results.filter((result):result is PromiseRejectedResult=>result.status==="rejected").map(result=>result.reason instanceof Error?result.reason.message:"unknown scheduled task error");if(failures.length)console.error("TrendSpark scheduled task failed",failures.join("; ").slice(0,700));await env.DB.prepare("UPDATE auto_queue_state SET last_cron_error=? WHERE id=1").bind(failures.length?failures.join("; ").slice(0,700):null).run().catch(error=>console.error("TrendSpark cron status update failed",error instanceof Error?error.message:"unknown error"));})());}
+async scheduled(_controller:ScheduledController,env:Env,ctx:ExecutionContext){ctx.waitUntil((async()=>{try{await env.DB.prepare("UPDATE auto_queue_state SET last_cron_at=CURRENT_TIMESTAMP WHERE id=1").run();}catch(error){console.error("TrendSpark cron heartbeat failed",error instanceof Error?error.message:"unknown error");}const results=await Promise.allSettled([processDuePosts(env),replenishAutoQueue(env),collectPerformanceSnapshot(env),collectPageFactoryInsights(env),processDuePageFactoryQueue(env),replenishPageFactoryQueues(env)]);const failures=results.filter((result):result is PromiseRejectedResult=>result.status==="rejected").map(result=>result.reason instanceof Error?result.reason.message:"unknown scheduled task error");if(failures.length)console.error("TrendSpark scheduled task failed",failures.join("; ").slice(0,700));await env.DB.prepare("UPDATE auto_queue_state SET last_cron_error=? WHERE id=1").bind(failures.length?failures.join("; ").slice(0,700):null).run().catch(error=>console.error("TrendSpark cron status update failed",error instanceof Error?error.message:"unknown error"));})());}
 };
 async function testPublish(_request:Request,env:Env):Promise<Response>{
  try{
@@ -568,6 +580,58 @@ async function approveDraft(request:Request,env:Env):Promise<Response>{
  await env.DB.prepare("INSERT INTO publish_events(post_id,event,detail) VALUES(?,'approved','Admin approved draft for scheduled publishing')").bind(body.post_id).run();
  return json({ok:true,status:"queued"});
 }
+async function collectPageFactoryInsights(env:Env){
+ const configs=await env.DB.prepare("SELECT p.id,p.page_name,p.page_access_token_enc FROM facebook_pages p JOIN page_brand_profiles b ON b.page_id=p.id LEFT JOIN page_factory_analytics_state a ON a.page_id=p.id WHERE lower(p.page_name)!='trendspark' AND (a.last_attempt_at IS NULL OR a.last_attempt_at<=datetime('now','-1 day')) ORDER BY COALESCE(a.last_attempt_at,'1970-01-01 00:00:00') LIMIT 25").all<{id:string;page_name:string;page_access_token_enc:string}>();
+ for(const page of configs.results){
+  await env.DB.prepare("INSERT INTO page_factory_analytics_state(page_id,last_attempt_at) VALUES(?,CURRENT_TIMESTAMP) ON CONFLICT(page_id) DO UPDATE SET last_attempt_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP").bind(page.id).run();
+  try{
+   if(!env.SESSION_SECRET||env.SESSION_SECRET.length<32||!metaAppId(env)||!metaAppSecret(env))throw new Error("Meta credentials or token-encryption key are not configured");
+   const pageToken=await decryptToken(page.page_access_token_enc,env.SESSION_SECRET);
+   const debugUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/debug_token");
+   debugUrl.searchParams.set("input_token",pageToken);debugUrl.searchParams.set("access_token",metaAppId(env)+"|"+metaAppSecret(env));
+   const debug=await graphRequest(debugUrl.toString()),token=debug.data||{};
+   const scopes=Array.isArray(token.scopes)?token.scopes.map((x:unknown)=>String(x)):[];
+   if(token.is_valid!==true)throw new Error("Facebook Page token is invalid");
+   if(String(token.app_id||"")!==metaAppId(env))throw new Error("Facebook Page token belongs to a different Meta app");
+   const missing=["read_insights","pages_read_engagement"].filter(scope=>!scopes.includes(scope));
+   if(missing.length)throw new Error("Page token is missing required analytics permissions: "+missing.join(", "));
+   const since=Math.floor(Date.now()/1000)-30*86400,until=Math.floor(Date.now()/1000);
+   const metricNames=["page_posts_impressions","page_posts_impressions_unique","page_views_total","page_follows","page_post_engagements"];
+   const pageMetrics:Record<string,unknown>={};
+   await Promise.all(metricNames.map(async metric=>{
+    const u=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id)+"/insights");
+    u.searchParams.set("metric",metric);u.searchParams.set("period","day");u.searchParams.set("since",String(since));u.searchParams.set("until",String(until));u.searchParams.set("access_token",pageToken);
+    try{const result=await graphRequest(u.toString());pageMetrics[metric]={ok:true,data:result.data||[]};}
+    catch(error){pageMetrics[metric]={ok:false,error:error instanceof Error?error.message.slice(0,220):"Metric unavailable"};}
+   }));
+   const postsUrl=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(page.id)+"/published_posts");
+   postsUrl.searchParams.set("fields","id,message,created_time,permalink_url,shares,likes.summary(true),comments.summary(true)");
+   postsUrl.searchParams.set("since",String(since));postsUrl.searchParams.set("limit","50");postsUrl.searchParams.set("access_token",pageToken);
+   const postsResult=await graphRequest(postsUrl.toString()),rows=Array.isArray(postsResult.data)?postsResult.data:[];
+   const posts=await Promise.all(rows.map(async(post:any)=>{
+    const postMetrics:Record<string,unknown>={};
+    await Promise.all(["post_media_view","post_total_media_view_unique","post_clicks","post_reactions_by_type_total"].map(async metric=>{
+     const u=new URL("https://graph.facebook.com/"+graphVersion(env)+"/"+encodeURIComponent(String(post.id))+"/insights");
+     u.searchParams.set("metric",metric);u.searchParams.set("period","lifetime");u.searchParams.set("access_token",pageToken);
+     try{const result=await graphRequest(u.toString());postMetrics[metric]={ok:true,data:result.data||[]};}
+     catch(error){postMetrics[metric]={ok:false,error:error instanceof Error?error.message.slice(0,180):"Post metric unavailable"};}
+    }));
+    return {id:String(post.id),message:String(post.message||"").slice(0,2000),created_time:post.created_time||null,permalink_url:post.permalink_url||null,shares:post.shares?.count??0,reactions:post.likes?.summary?.total_count??null,comments:post.comments?.summary?.total_count??null,insights:postMetrics};
+   }));
+   const metricErrors=Object.entries(pageMetrics).filter(([,value])=>(value as any)?.ok===false).length;
+   const status=metricErrors===Object.keys(pageMetrics).length?"partial":metricErrors?"partial":"complete";
+   const errors=Object.entries(pageMetrics).filter(([,value])=>(value as any)?.ok===false).map(([name,value])=>name+": "+String((value as any).error||"unavailable")).slice(0,5);
+   await env.DB.prepare("INSERT INTO page_factory_insights_snapshots(id,page_id,page_name,captured_at,window_days,page_metrics_json,posts_json,posts_returned,posts_has_more,collection_status,error_summary) VALUES(?,?,?,CURRENT_TIMESTAMP,30,?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(),page.id,page.page_name,JSON.stringify(pageMetrics),JSON.stringify(posts),posts.length,postsResult.paging?.next?1:0,status,errors.length?errors.join("; ").slice(0,900):null).run();
+   await env.DB.prepare("UPDATE page_factory_analytics_state SET last_success_at=CURRENT_TIMESTAMP,last_error=NULL,updated_at=CURRENT_TIMESTAMP WHERE page_id=?").bind(page.id).run();
+  }catch(error){
+   const message=(error instanceof Error?error.message:"Page Factory analytics collection failed").slice(0,500);
+   await env.DB.prepare("UPDATE page_factory_analytics_state SET last_error=?,updated_at=CURRENT_TIMESTAMP WHERE page_id=?").bind(message,page.id).run();
+   console.warn("Page Factory analytics paused for Page",page.id,message);
+  }
+ }
+}
+
 async function generatePageFactoryQueueItem(env:Env,pageId:string,manual=false){
  if(!env.AI||!supabaseStorageConfig(env))throw new Error("Workers AI and private Supabase Storage must be configured");
  const page=await env.DB.prepare("SELECT p.id,p.page_name,b.niche_name,b.brand_name,b.logo_object_key,b.brand_colors_json FROM facebook_pages p JOIN page_brand_profiles b ON b.page_id=p.id WHERE p.id=?").bind(pageId).first<{id:string;page_name:string;niche_name:string;brand_name:string;logo_object_key:string|null;brand_colors_json:string}>();
