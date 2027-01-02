@@ -211,7 +211,7 @@ export default {
    const body=await request.json().catch(()=>({})) as {cycle_month?:string;candidates?:unknown[]};
    const now=new Date(),currentMonth=now.getUTCFullYear()+"-"+String(now.getUTCMonth()+1).padStart(2,"0");
    const cycleMonth=String(body.cycle_month||currentMonth);
-   if(!/^\\d{4}-(0[1-9]|1[0-2])$/.test(cycleMonth))return json({error:"cycle_month must use YYYY-MM format"},400);
+   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(cycleMonth))return json({error:"cycle_month must use YYYY-MM format"},400);
    const [year,month]=cycleMonth.split("-").map(Number),[currentYear,currentNumber]=currentMonth.split("-").map(Number);
    const monthDistance=(year-currentYear)*12+month-currentNumber;
    if(monthDistance<0||monthDistance>12)return json({error:"A cycle can only be planned for the current month or the next 12 months"},400);
