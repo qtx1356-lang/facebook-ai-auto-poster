@@ -1,2 +1,3 @@
-ALTER TABLE auto_queue_state ADD COLUMN last_cron_at TEXT;
-ALTER TABLE auto_queue_state ADD COLUMN last_cron_error TEXT;
+-- Heartbeat columns are now created by 0004 for fresh databases.
+-- Existing databases may already contain them from an earlier manual application.
+-- Keep this migration as a no-op so both histories can advance safely.
